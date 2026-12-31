@@ -1,12 +1,17 @@
-{% extends "base.html" %}
-{% block title %}Page introuvable — {{ site_name }}{% endblock %}
-{% block content %}
-<section class="hero" style="min-height:70vh">
-  <div class="hero-in">
-    <p class="eyebrow">Erreur 404</p>
-    <h1 style="font-family:var(--serif);font-size:clamp(2rem,6vw,4rem)">Cette page s'est égarée</h1>
-    <p class="lead">Retournez au catalogue pour continuer vos découvertes.</p>
-    <div class="hero-cta"><a class="btn btn-gold" href="{{ url_for('index') }}">Retour à l'accueil</a></div>
-  </div>
-</section>
-{% endblock %}
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Introuvable — {{ boutique_nom }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <main class="section center" style="padding-top:8rem">
+    <p class="eyebrow">404</p>
+    <h1 style="font-family:var(--serif);margin:.6rem 0 1rem">Article introuvable</h1>
+    <p class="muted" style="margin-bottom:2rem">Ce produit n'existe plus ou le lien a changé.</p>
+    <a class="btn btn-gold" href="{{ url_for('index') }}">Retour à la boutique</a>
+  </main>
+</body>
+</html>

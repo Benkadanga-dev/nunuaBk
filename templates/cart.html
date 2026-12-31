@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Panier — {{ boutique_nom }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <style>
+    .cart-wrap{max-width:860px;margin:6rem auto 4rem;padding:0 1.2rem}
+    .cart-row{display:flex;gap:1rem;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1rem;margin-bottom:.9rem}
+    .cart-row img{width:76px;height:96px;object-fit:contain;background:#0b0c10;border-radius:10px}
+  </style>
+</head>
+<body>
+  <header class="nav scrolled">
+    <a class="brand" href="{{ url_for('index') }}">
+      {% for ch in boutique_nom %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}
+    </a>
+    <nav class="nav-links">
+      <a href="{{ url_for('index') }}#catalogue">Catalogue</a>
+      <a href="{{ url_for('cart_view') }}">Panier ({{ total_qty }})</a>
+      <a href="{{ url_for('admin_dashboard') }}">Admin</a>
+    </nav>
+  </header>
+
+  <main class="cart-wrap">
+    <div class="section-head">
+      <p class="eyebrow">Commande groupée</p>
+      <h2>Votre panier ({{ total_qty }})</h2>
+    </div>
+
+    {% if items %}
+      {% for row in items %}
+        <div class="cart-row">
+          <div style="display:flex;gap:1rem;align-items:center">
+            <img src="{{ row.product.image_url or url_for('static', filename='images/placeholder.jpg') }}" alt="{{ row.product.name }}">
+            <div>
+              <h3>{{ row.product.name }}</h3>
+              <p class="muted small">{{ row.product.category }} • Qté : {{ row.qty }} • {{ row.line_total|money }}</p>
+            </div>
+          </div>
+          <form action="{{ url_for('cart_remove', pid=row.product.id) }}" method="post">
+            <button type="submit" class="btn btn-ghost btn-sm">Retirer</button>
+          </form>
+        </div>
+      {% endfor %}
+
+      <div class="card-body" style="text-align:right">
+        <p class="price price-lg">Total : {{ subtotal|money }}</p>
+        <div class="hero-cta" style="justify-content:flex-end">
+          <a class="btn btn-gold btn-lg" href="{{ whatsapp_url }}" target="_blank" rel="noopener">Commander tout sur WhatsApp</a>
+          <form action="{{ url_for('cart_clear') }}" method="post">
+            <button type="submit" class="btn btn-ghost">Vider le panier</button>
+          </form>
+        </div>
+      </div>
+    {% else %}
+      <p class="center muted">Ton panier est vide. <a href="{{ url_for('index') }}#catalogue" style="color:var(--gold)">Retourner au catalogue</a>.</p>
+    {% endif %}
+  </main>
+</body>
+</html>
