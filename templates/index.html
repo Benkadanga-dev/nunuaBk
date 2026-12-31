@@ -1,68 +1,96 @@
-{% extends "base.html" %}
-{% block content %}
-<section class="hero">
-  <div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div>
-  <div class="hero-in">
-    <p class="eyebrow reveal">Nouvelle collection</p>
-    <h1 class="brand brand-xl" aria-label="{{ site_name }}">{% for ch in site_name %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}</h1>
-    <p class="lead reveal" style="--d:.5s">{{ tagline }}</p>
-    <div class="hero-cta reveal" style="--d:.7s">
-      <a class="btn btn-gold" href="#catalogue">Explorer le catalogue</a>
-      <a class="btn btn-ghost" href="#a-propos">Pourquoi nous</a>
-    </div>
-  </div>
-  <a class="scroll-cue" href="#catalogue" aria-label="Défiler"><span></span></a>
-</section>
-
-<div class="marquee" aria-hidden="true">
-  <div class="marquee-track">
-    {% for _ in range(2) %}<span>Livraison rapide</span><i>✦</i><span>Paiement à la livraison</span><i>✦</i><span>Qualité garantie</span><i>✦</i><span>Service client 7j/7</span><i>✦</i>{% endfor %}
-  </div>
-</div>
-
-<section class="section" id="catalogue">
-  <div class="section-head reveal">
-    <p class="eyebrow">Catalogue</p>
-    <h2>Choisissez votre univers</h2>
-  </div>
-
-  <div class="tabs reveal" id="tabs" role="tablist">
-    <span class="tab-pill" id="pill"></span>
-    <button class="tab active" data-cat="all" role="tab">Tout <em>{{ products|length }}</em></button>
-    {% for c in categories %}
-    <button class="tab" data-cat="{{ c.id }}" role="tab"><span class="ti">{{ c.icon }}</span> {{ c.name }}
-      <em>{{ products|selectattr('cat','equalto',c.id)|list|length }}</em></button>
-    {% endfor %}
-  </div>
-
-  <div class="grid" id="grid">
-    {% for p in products %}
-    <a class="card reveal" data-cat="{{ p.cat }}" href="{{ url_for('product', pid=p.id) }}" style="--d:{{ (loop.index0 % 4) * 0.08 }}s">
-      <div class="card-media">
-        <img class="m1" src="{{ p.images[0] }}" alt="{{ p.name }}" loading="lazy">
-        {% if p.images|length > 1 %}<img class="m2" src="{{ p.images[1] }}" alt="" loading="lazy">{% endif %}
-        {% if p.discount %}<span class="badge">-{{ p.discount }}%</span>{% endif %}
-        <span class="card-view">Voir le produit →</span>
-      </div>
-      <div class="card-body">
-        <span class="card-cat">{{ p.cat_name }}</span>
-        <h3>{{ p.name }}</h3>
-        <div class="price">{{ p.price|money }}{% if p.old %} <s>{{ p.old|money }}</s>{% endif %}</div>
-      </div>
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ boutique_nom }} — Boutique</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="nav scrolled">
+    <a class="brand" href="{{ url_for('index') }}">
+      {% for ch in boutique_nom %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}
     </a>
-    {% endfor %}
-  </div>
-</section>
+    <nav class="nav-links">
+      <a href="#catalogue">Catalogue</a>
+      <a href="{{ url_for('cart_view') }}">Panier ({{ cart_count }})</a>
+      <a href="{{ url_for('admin_dashboard') }}">Admin</a>
+    </nav>
+  </header>
 
-<section class="section promise" id="a-propos">
-  <div class="section-head reveal">
-    <p class="eyebrow">Notre promesse</p>
-    <h2>Le détail fait la différence</h2>
-  </div>
-  <div class="features">
-    <div class="feat reveal"><b>01</b><h3>Sélection exigeante</h3><p>Chaque article est testé et choisi pour sa qualité, son design et sa durabilité.</p></div>
-    <div class="feat reveal" style="--d:.1s"><b>02</b><h3>Livraison rapide</h3><p>Commandez en 30 secondes, nous vous rappelons pour confirmer et livrer chez vous.</p></div>
-    <div class="feat reveal" style="--d:.2s"><b>03</b><h3>Paiement serein</h3><p>Réglez à la réception de votre commande. Aucun risque, aucune surprise.</p></div>
-  </div>
-</section>
-{% endblock %}
+  <section class="section" id="catalogue" style="padding-top:5.5rem">
+    <div class="section-head">
+      <p class="eyebrow">{{ city }}</p>
+      <h2>{{ boutique_nom }}</h2>
+      <p class="muted">{{ tagline }}</p>
+    </div>
+
+    <form method="get" action="{{ url_for('index') }}" class="search-bar" style="display:flex;gap:.5rem;flex-wrap:wrap;justify-content:center;margin-bottom:1.4rem">
+      <input type="search" name="q" value="{{ search_query }}" placeholder="Rechercher un article ou SKU..." class="calc-input" style="max-width:320px;padding:.65rem .9rem;border-radius:12px;background:#0e1016;border:1px solid var(--line);color:var(--text)">
+      <button type="submit" class="btn btn-ghost btn-sm">Filtrer</button>
+      {% if active_category or search_query %}
+        <a href="{{ url_for('index') }}" class="btn btn-ghost btn-sm">Tout</a>
+      {% endif %}
+    </form>
+
+    {% if categories %}
+      <div class="cats" style="display:flex;gap:.45rem;flex-wrap:wrap;justify-content:center;margin-bottom:1.5rem">
+        {% for c in categories %}
+          <a href="{{ url_for('index', category=c.name) }}" class="btn btn-ghost btn-sm">{{ c.icon }} {{ c.name }}</a>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, msg in messages %}
+          <div class="flash {{ category }}" style="max-width:720px;margin:0 auto 1rem;padding:.75rem 1rem;border-radius:12px">{{ msg }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% if products %}
+      <div class="grid">
+        {% for p in products %}
+          <article class="card">
+            <a class="card-media" href="{{ url_for('product', pid=p.id) }}">
+              <img src="{{ p.image_url or url_for('static', filename='images/placeholder.jpg') }}" alt="{{ p.name }}" loading="lazy">
+            </a>
+            <div class="card-body">
+              <div class="card-cat">{{ p.category }} • {{ p.status_label }}</div>
+              <h3><a href="{{ url_for('product', pid=p.id) }}">{{ p.name }}</a></h3>
+              <p class="price">
+                {{ p.price|money }}
+                {% if p.old and p.old > p.price %}<s>{{ p.old|money }}</s>{% endif %}
+              </p>
+              <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.55rem">
+                <a class="card-view btn btn-ghost btn-sm" href="{{ url_for('product', pid=p.id) }}">Voir</a>
+                {% if p.status != "sold_out" %}
+                  <form action="{{ url_for('cart_add', pid=p.id) }}" method="post" style="margin:0">
+                    <input type="hidden" name="qty" value="1">
+                    <input type="hidden" name="variant" value="Modèle #1">
+                    <input type="hidden" name="img_url" value="{{ p.image_url }}">
+                    <input type="hidden" name="next" value="{{ request.full_path }}">
+                    <button type="submit" class="btn btn-gold btn-sm">+ Panier</button>
+                  </form>
+                {% endif %}
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="center muted">Aucun article trouvé.</p>
+    {% endif %}
+  </section>
+
+  {% if cart_count > 0 %}
+    <a href="{{ url_for('cart_view') }}" class="floating-cart">
+      Panier ({{ cart_count }}) • Total & Valider
+    </a>
+  {% endif %}
+</body>
+</html>

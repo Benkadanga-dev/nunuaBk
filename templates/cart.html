@@ -82,11 +82,14 @@
         </div>
 
         <p class="muted small">Sous-total : <strong id="subtotalVal" data-val="{{ subtotal }}">{{ subtotal|money }}</strong></p>
-        <p class="price price-lg" style="margin:.3rem 0 1rem">Total à payer : <span id="grandTotalVal">{{ subtotal|money }}</span></p>
+        <p class="price price-lg" style="margin:.3rem 0 1rem">Argent final à payer : <span id="grandTotalVal">{{ subtotal|money }}</span></p>
         <p class="muted small" style="margin-bottom:1rem">Réservation non confirmée tant que le vendeur n'a pas validé sur WhatsApp.</p>
 
         <div class="hero-cta" style="justify-content:flex-start;margin:0">
-          <button type="submit" class="btn btn-gold btn-lg">Valider & envoyer sur WhatsApp</button>
+          <button type="submit" class="btn btn-gold btn-lg">Valider panier & envoyer WhatsApp</button>
+          {% if whatsapp_url %}
+            <a class="btn btn-ghost" href="{{ whatsapp_url }}" target="_blank" rel="noopener">Aperçu message panier</a>
+          {% endif %}
           <button type="button" class="btn btn-ghost" id="copyOrderBtn">Copier le bon</button>
         </div>
       </form>
@@ -104,7 +107,7 @@
           <div class="receipt-card" data-receipt-id="{{ o.id }}">
             <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
               <strong>{{ o.id }} — {{ o.date }}</strong>
-              <span class="muted small">{{ o.status }} • Taille {{ o.size }}</span>
+              <span class="muted small">{{ o.status }} • Taille {{ o.size }} • Total : {{ o.total }} {{ currency }}</span>
             </div>
             <pre>{{ o.summary_text }}</pre>
             <div class="hero-cta" style="justify-content:flex-start;margin:0">
@@ -144,7 +147,7 @@
       document.getElementById("copyOrderBtn")?.addEventListener("click", async () => {
         const sub = Number(subEl?.dataset.val || 0);
         const del = Math.max(0, Number(delInput?.value || 0));
-        const txt = `Bon {{ boutique_nom }} — Taille ${sizeSelect?.value || "M"} — Total : ${(sub + del).toFixed(2)} ${currency}`;
+        const txt = `Bon {{ boutique_nom }} — Taille ${sizeSelect?.value || "M"} — Total final : ${(sub + del).toFixed(2)} ${currency}`;
         try { await navigator.clipboard.writeText(txt); } catch (_) {}
       });
 

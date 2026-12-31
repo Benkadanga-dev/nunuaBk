@@ -112,13 +112,19 @@
         </ul>
 
         <div class="hero-cta" style="justify-content:flex-start">
-          <a class="btn btn-ghost" href="{{ whatsapp_url }}" target="_blank" rel="noopener">Commander sur WhatsApp</a>
+          <a class="btn btn-ghost" href="{{ whatsapp_url }}" target="_blank" rel="noopener">Message simple WhatsApp</a>
           <button type="button" class="btn btn-ghost" id="shareProductBtn">Partager</button>
-          <a class="btn btn-ghost" href="{{ url_for('cart_view') }}">Panier ({{ cart_count }})</a>
+          <a class="btn btn-gold" href="{{ url_for('cart_view') }}">Panier ({{ cart_count }})</a>
         </div>
       </div>
     </div>
   </main>
+
+  {% if cart_count > 0 %}
+    <a href="{{ url_for('cart_view') }}" class="floating-cart">
+      Panier ({{ cart_count }}) • Valider
+    </a>
+  {% endif %}
 
   <div class="lb" id="lightbox" hidden>
     <button type="button" class="lb-close" id="lbClose" aria-label="Fermer">✕</button>

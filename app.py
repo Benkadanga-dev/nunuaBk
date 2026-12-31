@@ -189,14 +189,28 @@ def build_categories(products: list[dict]) -> list[dict]:
 
 def get_cart() -> list[dict]:
     raw_cart = session.get("cart")
+    if isinstance(raw_cart, dict):
+        migrated = []
+        for pid, qty in raw_cart.items():
+            try:
+                q = int(qty)
+                if q > 0:
+                    migrated.append({"pid": str(pid), "variant": "Modèle #1", "qty": q, "img_url": ""})
+            except (TypeError, ValueError):
+                continue
+        session["cart"] = migrated
+        session.modified = True
+        raw_cart = migrated
+
     if not isinstance(raw_cart, list):
         return []
+
     cleaned = []
     for entry in raw_cart:
         if not isinstance(entry, dict):
             continue
         pid = str(entry.get("pid") or "").strip()
-        variant = str(entry.get("variant") or "Modèle standard").strip()
+        variant = str(entry.get("variant") or "Modèle #1").strip()
         img_url = str(entry.get("img_url") or "").strip()
         try:
             qty = int(entry.get("qty", 1))
@@ -298,12 +312,12 @@ def product(pid: str):
     stamp = datetime.now().strftime("%d/%m %H:%M")
 
     wa_lines = [
-        f"Bonjour {BOUTIQUE_NOM} ({CITY}) — {stamp}",
+        f"Bonjour {BOUTIQUE_NOM} ({CITY}) — Commande simple ({stamp})",
         f"• Réf : {item.get('sku')} | {item.get('category')} ({item.get('status_label')})",
         f"• Article : {item.get('name')}",
         f"• Motif / Couleur : {variant}",
         f"• Quantité : {qty}",
-        f"• Sous-total : {total:.2f} {CURRENCY}",
+        f"• Total : {total:.2f} {CURRENCY}",
     ]
     if chosen_img.startswith("http"):
         wa_lines.append(f"• Photo : {chosen_img}")
@@ -333,7 +347,7 @@ def cart_view():
     subtotal = 0.0
     total_qty = 0
     stamp = datetime.now().strftime("%d/%m %H:%M")
-    order_lines = [f"Bonjour {BOUTIQUE_NOM} ({CITY}) — Bon de commande ({stamp}) :"]
+    order_lines = [f"Bonjour {BOUTIQUE_NOM} ({CITY}) — Commande panier ({stamp}) :"]
 
     for idx, entry in enumerate(cart, start=1):
         prod = by_id.get(entry["pid"])
@@ -361,7 +375,7 @@ def cart_view():
         if img_url.startswith("http"):
             order_lines.append(f"   Photo : {img_url}")
 
-    order_lines.append(f"TOTAL : {subtotal:.2f} {CURRENCY}")
+    order_lines.append(f"TOTAL FINAL À PAYER : {subtotal:.2f} {CURRENCY}")
     summary_text = "\n".join(order_lines)
 
     return render_template(
@@ -450,7 +464,7 @@ def cart_checkout():
     subtotal = 0.0
     total_qty = 0
     order_lines = [
-        f"Bonjour {BOUTIQUE_NOM} ({CITY}) — Reçu {receipt_id} ({stamp})",
+        f"Bonjour {BOUTIQUE_NOM} ({CITY}) — Commande panier / Reçu {receipt_id} ({stamp})",
         f"Taille indiquée : {customer_size}",
     ]
 
@@ -487,7 +501,7 @@ def cart_checkout():
     order_lines.append(f"Sous-total : {subtotal:.2f} {CURRENCY}")
     if delivery_fee > 0:
         order_lines.append(f"Livraison : {delivery_fee:.2f} {CURRENCY}")
-    order_lines.append(f"TOTAL : {grand_total:.2f} {CURRENCY}")
+    order_lines.append(f"TOTAL FINAL À PAYER : {grand_total:.2f} {CURRENCY}")
     summary_text = "\n".join(order_lines)
     wa_url = build_whatsapp_url(summary_text)
 
