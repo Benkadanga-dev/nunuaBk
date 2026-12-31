@@ -207,6 +207,11 @@ def get_cart() -> list[dict]:
     return cleaned
 
 
+def get_orders() -> list[dict]:
+    raw = session.get("orders")
+    return raw if isinstance(raw, list) else []
+
+
 def admin_required(view_func):
     @wraps(view_func)
     def wrapped(*args, **kwargs):
@@ -366,6 +371,9 @@ def cart_view():
         total_qty=total_qty,
         summary_text=summary_text,
         whatsapp_url=build_whatsapp_url(summary_text) if items else "",
+        orders=get_orders(),
+        latest_receipt=None,
+        redirect_whatsapp_url="",
     )
 
 
@@ -422,6 +430,126 @@ def cart_remove(index: int):
 def cart_clear():
     session.pop("cart", None)
     session.modified = True
+    return redirect(url_for("cart_view"))
+
+
+@app.route("/cart/checkout", methods=["POST"])
+def cart_checkout():
+    products = load_products()
+    by_id = {p["id"]: p for p in products}
+    cart = get_cart()
+    if not cart:
+        return redirect(url_for("cart_view"))
+
+    customer_size = (request.form.get("size") or "Standard").strip()
+    delivery_fee = parse_price(request.form.get("delivery_fee", "0"))
+    stamp = datetime.now().strftime("%d/%m/%Y %H:%M")
+    receipt_id = f"CMD-{uuid.uuid4().hex[:6].upper()}"
+
+    lines = []
+    subtotal = 0.0
+    total_qty = 0
+    order_lines = [
+        f"Bonjour {BOUTIQUE_NOM} ({CITY}) — Reçu {receipt_id} ({stamp})",
+        f"Taille indiquée : {customer_size}",
+    ]
+
+    for idx, entry in enumerate(cart, start=1):
+        prod = by_id.get(entry["pid"])
+        if not prod:
+            continue
+        qty = entry["qty"]
+        variant = entry["variant"] or "Modèle #1"
+        img_url = entry["img_url"] or prod.get("image_url", "")
+        line_total = round(parse_price(str(prod.get("price", 0))) * qty, 2)
+        subtotal = round(subtotal + line_total, 2)
+        total_qty += qty
+
+        lines.append({
+            "pid": prod["id"],
+            "sku": prod["sku"],
+            "name": prod["name"],
+            "category": prod["category"],
+            "variant": variant,
+            "qty": qty,
+            "unit_price": prod["price"],
+            "line_total": line_total,
+            "img_url": img_url,
+        })
+
+        order_lines.append(
+            f"{idx}. [{prod['sku']}] {prod['name']} ({variant}) x{qty} = {line_total:.2f} {CURRENCY}"
+        )
+        if img_url.startswith("http"):
+            order_lines.append(f"   Photo : {img_url}")
+
+    grand_total = round(subtotal + delivery_fee, 2)
+    order_lines.append(f"Sous-total : {subtotal:.2f} {CURRENCY}")
+    if delivery_fee > 0:
+        order_lines.append(f"Livraison : {delivery_fee:.2f} {CURRENCY}")
+    order_lines.append(f"TOTAL : {grand_total:.2f} {CURRENCY}")
+    summary_text = "\n".join(order_lines)
+    wa_url = build_whatsapp_url(summary_text)
+
+    receipt = {
+        "id": receipt_id,
+        "date": stamp,
+        "size": customer_size,
+        "subtotal": subtotal,
+        "delivery_fee": delivery_fee,
+        "total": grand_total,
+        "total_qty": total_qty,
+        "items": lines,
+        "summary_text": summary_text,
+        "whatsapp_url": wa_url,
+        "status": "En attente confirmation vendeur",
+    }
+
+    orders = get_orders()
+    orders.insert(0, receipt)
+    session["orders"] = orders[:20]
+    session.pop("cart", None)
+    session.modified = True
+
+    return render_template(
+        "cart.html",
+        items=[],
+        subtotal=0.0,
+        total_qty=0,
+        summary_text="",
+        whatsapp_url="",
+        orders=session["orders"],
+        latest_receipt=receipt,
+        redirect_whatsapp_url=wa_url,
+    )
+
+
+@app.route("/orders/reorder/<receipt_id>", methods=["POST"])
+def reorder_receipt(receipt_id: str):
+    products = load_products()
+    valid_ids = {p["id"]: p for p in products if p.get("status") != "sold_out"}
+    orders = get_orders()
+    receipt = next((o for o in orders if o.get("id") == receipt_id), None)
+    if not receipt:
+        return redirect(url_for("cart_view"))
+
+    cart = get_cart()
+    added = 0
+    for item in receipt.get("items", []):
+        pid = item.get("pid")
+        if pid not in valid_ids:
+            continue
+        cart.append({
+            "pid": pid,
+            "variant": item.get("variant") or "Modèle #1",
+            "qty": int(item.get("qty") or 1),
+            "img_url": item.get("img_url") or valid_ids[pid].get("image_url", ""),
+        })
+        added += 1
+
+    session["cart"] = cart
+    session.modified = True
+    flash(f"{added} article(s) remis dans le panier.", "success" if added else "error")
     return redirect(url_for("cart_view"))
 
 
@@ -573,6 +701,27 @@ def admin_dashboard():
         return redirect(url_for("admin_dashboard"))
 
     return render_template("admin.html", products=products)
+
+
+@app.route("/admin/price/<product_id>", methods=["POST"])
+@admin_required
+def admin_update_price(product_id: str):
+    new_price = parse_price(request.form.get("price", "0"))
+    products = load_products()
+    for p in products:
+        if p.get("id") == product_id:
+            old_price = parse_price(str(p.get("price", 0)))
+            if new_price < old_price and old_price > 0:
+                p["old"] = old_price
+                p["discount"] = round(((old_price - new_price) / old_price) * 100)
+            elif new_price >= old_price:
+                p["old"] = 0.0
+                p["discount"] = 0
+            p["price"] = new_price
+            save_products(products)
+            flash(f"Prix mis à jour pour {p['name']} : {new_price:.2f} {CURRENCY}.", "success")
+            break
+    return redirect(url_for("admin_dashboard"))
 
 
 @app.route("/admin/status/<product_id>", methods=["POST"])

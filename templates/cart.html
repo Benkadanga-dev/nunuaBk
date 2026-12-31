@@ -3,14 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Panier — {{ boutique_nom }}</title>
+  <title>Panier & Reçus — {{ boutique_nom }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   <style>
-    .cart-wrap{max-width:860px;margin:6rem auto 4rem;padding:0 1.2rem}
+    .cart-wrap{max-width:880px;margin:6rem auto 4rem;padding:0 1.2rem}
     .cart-row{display:flex;gap:1rem;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1rem;margin-bottom:.9rem;flex-wrap:wrap}
     .cart-row img{width:76px;height:96px;object-fit:contain;background:#0b0c10;border-radius:10px}
     .summary-box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.2rem;margin-top:1.2rem}
-    .summary-box pre{white-space:pre-wrap;font-family:inherit;font-size:.88rem;color:var(--muted);margin-bottom:1rem}
+    .calc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin-bottom:1rem}
+    @media(max-width:600px){.calc-grid{grid-template-columns:1fr}}
+    .calc-input{width:100%;padding:.75rem .9rem;border-radius:12px;background:#0e1016;border:1px solid var(--line);color:var(--text);font:inherit}
+    .receipt-card{background:var(--panel);border:1px solid rgba(212,175,55,.35);border-radius:16px;padding:1.2rem;margin-top:1.4rem}
+    .receipt-card pre{white-space:pre-wrap;font-family:inherit;font-size:.86rem;color:var(--muted);margin:.7rem 0 1rem}
+    .flash{padding:.85rem 1rem;border-radius:12px;margin-bottom:1rem;font-size:.92rem}
+    .flash.error{background:rgba(180,45,45,.25);border:1px solid rgba(255,110,110,.45)}
+    .flash.success{background:rgba(38,135,78,.22);border:1px solid rgba(90,220,145,.45)}
   </style>
 </head>
 <body>
@@ -31,6 +38,14 @@
       <h2>Votre panier ({{ total_qty }})</h2>
     </div>
 
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, msg in messages %}
+          <div class="flash {{ category }}">{{ msg }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
     {% if items %}
       {% for row in items %}
         <div class="cart-row">
@@ -48,35 +63,96 @@
         </div>
       {% endfor %}
 
-      <div class="summary-box">
-        <pre id="orderSummary">{{ summary_text }}</pre>
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem">
-          <p class="price price-lg" style="margin:0">Total : {{ subtotal|money }}</p>
-          <div class="hero-cta" style="margin:0">
-            <button type="button" class="btn btn-ghost" id="copyOrderBtn">Copier le bon</button>
-            <a class="btn btn-gold btn-lg" href="{{ whatsapp_url }}" target="_blank" rel="noopener">Commander tout sur WhatsApp</a>
-            <form action="{{ url_for('cart_clear') }}" method="post">
-              <button type="submit" class="btn btn-ghost">Vider</button>
-            </form>
-          </div>
+      <form action="{{ url_for('cart_checkout') }}" method="post" class="summary-box" id="checkoutForm">
+        <div class="calc-grid">
+          <label class="field">
+            <span>Ma taille (mémorisée)</span>
+            <select class="calc-input" name="size" id="sizeSelect">
+              <option value="S">S</option>
+              <option value="M" selected>M</option>
+              <option value="L">L</option>
+              <option value="XL">XL</option>
+              <option value="Standard / Sur mesure">Standard / Sur mesure</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Livraison estimée ({{ currency }})</span>
+            <input class="calc-input" type="number" step="0.5" min="0" name="delivery_fee" id="deliveryInput" value="0">
+          </label>
         </div>
-      </div>
+
+        <p class="muted small">Sous-total : <strong id="subtotalVal" data-val="{{ subtotal }}">{{ subtotal|money }}</strong></p>
+        <p class="price price-lg" style="margin:.3rem 0 1rem">Total à payer : <span id="grandTotalVal">{{ subtotal|money }}</span></p>
+        <p class="muted small" style="margin-bottom:1rem">Réservation non confirmée tant que le vendeur n'a pas validé sur WhatsApp.</p>
+
+        <div class="hero-cta" style="justify-content:flex-start;margin:0">
+          <button type="submit" class="btn btn-gold btn-lg">Valider & envoyer sur WhatsApp</button>
+          <button type="button" class="btn btn-ghost" id="copyOrderBtn">Copier le bon</button>
+        </div>
+      </form>
     {% else %}
       <p class="center muted">Ton panier est vide. <a href="{{ url_for('index') }}#catalogue" style="color:var(--gold)">Retourner au catalogue</a>.</p>
+    {% endif %}
+
+    {% if orders %}
+      <section style="margin-top:2.5rem">
+        <div class="section-head">
+          <p class="eyebrow">Historique local</p>
+          <h2>Commandes validées ({{ orders|length }})</h2>
+        </div>
+        {% for o in orders %}
+          <div class="receipt-card" data-receipt-id="{{ o.id }}">
+            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+              <strong>{{ o.id }} — {{ o.date }}</strong>
+              <span class="muted small">{{ o.status }} • Taille {{ o.size }}</span>
+            </div>
+            <pre>{{ o.summary_text }}</pre>
+            <div class="hero-cta" style="justify-content:flex-start;margin:0">
+              <a class="btn btn-gold btn-sm" href="{{ o.whatsapp_url }}" target="_blank" rel="noopener">Renvoyer sur WhatsApp</a>
+              <form action="{{ url_for('reorder_receipt', receipt_id=o.id) }}" method="post">
+                <button type="submit" class="btn btn-ghost btn-sm">Recommander en 1 clic</button>
+              </form>
+            </div>
+          </div>
+        {% endfor %}
+      </section>
     {% endif %}
   </main>
 
   <script>
-    document.getElementById("copyOrderBtn")?.addEventListener("click", async () => {
-      const txt = document.getElementById("orderSummary")?.textContent || "";
-      try {
-        await navigator.clipboard.writeText(txt);
-        const btn = document.getElementById("copyOrderBtn");
-        const prev = btn.textContent;
-        btn.textContent = "Copié ✓";
-        setTimeout(() => { btn.textContent = prev; }, 1600);
-      } catch (_) {}
-    });
+    (function () {
+      const subEl = document.getElementById("subtotalVal");
+      const totalEl = document.getElementById("grandTotalVal");
+      const delInput = document.getElementById("deliveryInput");
+      const sizeSelect = document.getElementById("sizeSelect");
+      const currency = "{{ currency }}";
+
+      if (sizeSelect) {
+        const saved = localStorage.getItem("sky_size");
+        if (saved) sizeSelect.value = saved;
+        sizeSelect.addEventListener("change", () => localStorage.setItem("sky_size", sizeSelect.value));
+      }
+
+      function updateCalc() {
+        if (!subEl || !totalEl || !delInput) return;
+        const sub = Number(subEl.dataset.val || 0);
+        const del = Math.max(0, Number(delInput.value || 0));
+        totalEl.textContent = (sub + del).toFixed(2).replace(".", ",") + " " + currency;
+      }
+      delInput?.addEventListener("input", updateCalc);
+
+      document.getElementById("copyOrderBtn")?.addEventListener("click", async () => {
+        const sub = Number(subEl?.dataset.val || 0);
+        const del = Math.max(0, Number(delInput?.value || 0));
+        const txt = `Bon {{ boutique_nom }} — Taille ${sizeSelect?.value || "M"} — Total : ${(sub + del).toFixed(2)} ${currency}`;
+        try { await navigator.clipboard.writeText(txt); } catch (_) {}
+      });
+
+      const waRedirect = "{{ redirect_whatsapp_url }}";
+      if (waRedirect) {
+        window.open(waRedirect, "_blank", "noopener");
+      }
+    })();
   </script>
 </body>
 </html>
