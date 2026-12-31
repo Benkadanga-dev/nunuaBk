@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Connexion Admin — {{ boutique_nom }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+  <style>
+    .auth-wrap { min-height: 100svh; display: grid; place-items: center; padding: 20px; background: #0c0c0f; color: #f6f3ec; }
+    .auth-card { width: 100%; max-width: 400px; background: #16161b; border: 1px solid rgba(212, 175, 55, 0.35); border-radius: 16px; padding: 28px; }
+    .auth-card h1 { margin: 0 0 8px; font-size: 1.5rem; color: #d4af37; }
+    .auth-card label { display: block; margin: 14px 0 6px; font-size: 0.9rem; }
+    .auth-card input { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #333; background: #0c0c0f; color: #fff; }
+    .auth-card button { width: 100%; margin-top: 18px; padding: 12px; border: 0; border-radius: 999px; background: #d4af37; color: #0c0c0f; font-weight: 700; cursor: pointer; }
+    .auth-error { margin-top: 12px; color: #ff7b7b; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <div class="auth-wrap">
+    <form class="auth-card" method="POST">
+      <h1>{{ boutique_nom }}</h1>
+      <p>Espace vendeur — {{ city }}</p>
+      <label for="password">Mot de passe admin</label>
+      <input id="password" name="password" type="password" required autocomplete="current-password" />
+      <button type="submit">Se connecter</button>
+      {% if error %}<div class="auth-error">{{ error }}</div>{% endif %}
+    </form>
+  </div>
+</body>
+</html>

@@ -1,19 +1,15 @@
 import json
 import os
-import re
-import secrets
-import shutil
-import threading
-import time
-import unicodedata
+import uuid
 from functools import wraps
 from pathlib import Path
 from urllib.parse import quote
 
+import cloudinary
+import cloudinary.uploader
 from flask import (
     Flask,
-    Response,
-    abort,
+    flash,
     jsonify,
     redirect,
     render_template,
@@ -21,55 +17,30 @@ from flask import (
     session,
     url_for,
 )
+from werkzeug.utils import secure_filename
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
-
-try:
-    import cloudinary
-    import cloudinary.api
-    import cloudinary.uploader
-except ImportError:
-    cloudinary = None
-
-BASE = Path(__file__).parent
-DATA_DIR = BASE / "data"
-DATA_DIR.mkdir(exist_ok=True)
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
 PRODUCTS_FILE = DATA_DIR / "products.json"
-ORDERS_FILE = DATA_DIR / "orders.json"
-UPLOAD_DIR = BASE / "static" / "uploads"
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic"}
-MAX_PHOTOS = 8
+LOCAL_UPLOADS_DIR = BASE_DIR / "static" / "uploads"
 
-# ───────────── RÉGLAGES DU SITE ─────────────
-SITE_NAME = os.environ.get("BOUTIQUE_NOM", "SKY_FASHION")
-TAGLINE = os.environ.get("TAGLINE", "L'élégance du quotidien, livrée chez vous.")
-CURRENCY = os.environ.get("CURRENCY", "$")
-WHATSAPP = os.environ.get("WHATSAPP_NUMBER", "243982537479")  # sans +
-CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "faidalaurentia@gmail.com")
-CITY = os.environ.get("CITY", "BUKAVU")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-DEBUG_MODE = os.environ.get("FLASK_DEBUG", "0").lower() in {"1", "true", "yes"}
-# ────────────────────────────────────────────
+ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = not DEBUG_MODE
-_lock = threading.Lock()
+app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 
-CLOUDINARY_ENABLED = bool(
-    cloudinary
-    and os.environ.get("CLOUDINARY_CLOUD_NAME")
-    and os.environ.get("CLOUDINARY_API_KEY")
-    and os.environ.get("CLOUDINARY_API_SECRET")
-)
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+BOUTIQUE_NOM = os.environ.get("BOUTIQUE_NOM", "SKY_FASHION")
+WHATSAPP_NUMBER = os.environ.get("WHATSAPP_NUMBER", "243982537479")
+CURRENCY = os.environ.get("CURRENCY", "$")
+CITY = os.environ.get("CITY", "BUKAVU")
+
+CLOUDINARY_ENABLED = all([
+    os.environ.get("CLOUDINARY_CLOUD_NAME"),
+    os.environ.get("CLOUDINARY_API_KEY"),
+    os.environ.get("CLOUDINARY_API_SECRET"),
+])
+
 if CLOUDINARY_ENABLED:
     cloudinary.config(
         cloud_name=os.environ["CLOUDINARY_CLOUD_NAME"],
@@ -78,306 +49,244 @@ if CLOUDINARY_ENABLED:
         secure=True,
     )
 
-# ───────────── CATALOGUE (8 CATÉGORIES) ─────────────
-CATEGORIES = [
-    {"id": "robes", "name": "Robes", "icon": "👗"},
-    {"id": "complets-pantalon", "name": "Complets pantalon", "icon": "🧥"},
-    {"id": "jeans-tissus-dames", "name": "Pantalons jeans et tissus dames", "icon": "👖"},
-    {"id": "habillement-enfant", "name": "Habillement enfant", "icon": "🧒"},
-    {"id": "chemises-dames-hommes", "name": "Chemises dames et hommes", "icon": "👔"},
-    {"id": "jeans-tissus-hommes", "name": "Pantalons jeans et tissus hommes", "icon": "🩳"},
-    {"id": "sacs-a-main", "name": "Sacs à main", "icon": "👜"},
-    {"id": "chaussures-hommes-dames", "name": "Chaussures hommes et dames", "icon": "👞"},
-]
-CAT_NAME = {c["id"]: c["name"] for c in CATEGORIES}
-# ────────────────────────────────────────────────────
+
+def load_products() -> list[dict]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not PRODUCTS_FILE.exists():
+        PRODUCTS_FILE.write_text("[]", encoding="utf-8")
+        return []
+    try:
+        data = json.loads(PRODUCTS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (json.JSONDecodeError, OSError):
+        return []
 
 
-def _atomic_write_json(path: Path, payload):
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), "utf-8")
-    tmp.replace(path)
+def save_products(products: list[dict]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_file = PRODUCTS_FILE.with_suffix(".json.tmp")
+    tmp_file.write_text(
+        json.dumps(products, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    os.replace(tmp_file, PRODUCTS_FILE)
 
 
-def load_products():
-    if PRODUCTS_FILE.exists():
-        return json.loads(PRODUCTS_FILE.read_text("utf-8"))
-    return []
+def admin_required(view_func):
+    @wraps(view_func)
+    def wrapped(*args, **kwargs):
+        if not session.get("is_admin"):
+            return redirect(url_for("admin_login"))
+        return view_func(*args, **kwargs)
+
+    return wrapped
 
 
-def save_products(items):
-    _atomic_write_json(PRODUCTS_FILE, items)
+def parse_price(raw_value: str) -> float:
+    cleaned = (raw_value or "0").strip().replace(",", ".")
+    try:
+        val = float(cleaned)
+        return val if val >= 0 else 0.0
+    except ValueError:
+        return 0.0
 
 
-def slugify(s):
-    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40] or "article"
-
-
-def product_images(p):
-    urls = p.get("image_urls")
-    if isinstance(urls, list) and urls:
-        return urls
-    folder = UPLOAD_DIR / p["id"]
-    files = sorted(f.name for f in folder.iterdir() if f.suffix.lower() in IMG_EXT) if folder.is_dir() else []
-    if files:
-        return [url_for("static", filename=f"uploads/{p['id']}/{n}") for n in files]
-    return [url_for("placeholder")]
-
-
-def enrich(p):
-    q = dict(p)
-    q["images"] = product_images(p)
-    q["cat_name"] = CAT_NAME.get(p["cat"], "Divers")
-    q["discount"] = round((1 - p["price"] / p["old"]) * 100) if p.get("old") and p["old"] > p["price"] else 0
-    return q
-
-
-def admin_required(f):
-    @wraps(f)
-    def wrap(*a, **k):
-        if not session.get("admin"):
-            if request.path.startswith("/api/"):
-                return jsonify(ok=False, error="Connexion requise."), 401
-            return redirect(url_for("login", next=request.path))
-        return f(*a, **k)
-    return wrap
-
-
-@app.template_filter("money")
-def money(v):
-    s = f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}"
-    return s.replace(",", " ") + f" {CURRENCY}"
+def build_whatsapp_url(message: str) -> str:
+    phone = "".join(ch for ch in WHATSAPP_NUMBER if ch.isdigit())
+    return f"https://wa.me/{phone}?text={quote(message)}"
 
 
 @app.context_processor
-def inject_globals():
-    return dict(
-        currency=CURRENCY,
-        site_name=SITE_NAME,
-        tagline=TAGLINE,
-        categories=CATEGORIES,
-        whatsapp=WHATSAPP,
-        contact_email=CONTACT_EMAIL,
-        city=CITY,
-        year=time.localtime().tm_year,
-        is_admin=bool(session.get("admin")),
-    )
+def inject_shop_config():
+    return {
+        "boutique_nom": BOUTIQUE_NOM,
+        "whatsapp_number": WHATSAPP_NUMBER,
+        "currency": CURRENCY,
+        "city": CITY,
+        "cloudinary_enabled": CLOUDINARY_ENABLED,
+    }
 
 
-# ── Pages ──
 @app.route("/")
 def index():
-    selected_cat = request.args.get("cat", "").strip()
-    items = sorted(load_products(), key=lambda p: p.get("created", 0), reverse=True)
-    if selected_cat in CAT_NAME:
-        items = [p for p in items if p.get("cat") == selected_cat]
+    products = load_products()
+    category = request.args.get("category", "").strip()
+    search = request.args.get("q", "").strip().lower()
+
+    filtered = products
+    if category and category.lower() != "tous":
+        filtered = [p for p in filtered if p.get("category", "").lower() == category.lower()]
+    if search:
+        filtered = [
+            p
+            for p in filtered
+            if search in p.get("name", "").lower()
+            or search in p.get("description", "").lower()
+            or search in p.get("category", "").lower()
+        ]
+
+    categories = sorted({p.get("category", "Général") for p in products if p.get("category")})
     return render_template(
         "index.html",
-        products=[enrich(p) for p in items],
-        selected_cat=selected_cat,
+        products=filtered,
+        categories=categories,
+        active_category=category,
+        search_query=request.args.get("q", "").strip(),
     )
 
 
-@app.route("/produit/<pid>")
-def product(pid):
-    items = load_products()
-    p = next((x for x in items if x["id"] == pid), None) or abort(404)
-    others = sorted((x for x in items if x["id"] != pid), key=lambda x: (x["cat"] != p["cat"], -x.get("created", 0)))
-    return render_template("product.html", p=enrich(p), related=[enrich(x) for x in others[:4]])
+@app.route("/product/<product_id>")
+def product_detail(product_id: str):
+    products = load_products()
+    product = next((p for p in products if p.get("id") == product_id), None)
+    if not product:
+        return render_template("404.html"), 404
 
-
-@app.route("/placeholder.svg")
-def placeholder():
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000">'
-        '<rect width="800" height="1000" fill="#14171f"/>'
-        '<text x="400" y="520" font-size="160" text-anchor="middle">📷</text>'
-        '<text x="400" y="640" font-family="Arial" font-size="30" fill="#888" text-anchor="middle">Aucune photo</text></svg>'
+    qty = max(1, int(request.args.get("qty", 1) or 1))
+    total = round(parse_price(str(product.get("price", 0))) * qty, 2)
+    wa_text = (
+        f"Bonjour {BOUTIQUE_NOM} ({CITY}), je souhaite commander :\n"
+        f"- Produit : {product.get('name')}\n"
+        f"- Quantité : {qty}\n"
+        f"- Total : {CURRENCY}{total:.2f}"
     )
-    return Response(svg, mimetype="image/svg+xml")
+    return render_template(
+        "product.html",
+        product=product,
+        qty=qty,
+        total=total,
+        whatsapp_url=build_whatsapp_url(wa_text),
+    )
 
 
-# ── Espace vendeur ──
+@app.route("/api/products")
+def api_products():
+    return jsonify(load_products())
+
+
 @app.route("/admin/login", methods=["GET", "POST"])
-def login():
+def admin_login():
+    if session.get("is_admin"):
+        return redirect(url_for("admin_dashboard"))
+
     error = None
     if request.method == "POST":
-        if not ADMIN_PASSWORD:
-            error = "ADMIN_PASSWORD non configuré sur le serveur."
-        elif secrets.compare_digest(request.form.get("password", ""), ADMIN_PASSWORD):
-            session["admin"] = True
-            nxt = request.args.get("next", "")
-            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("add"))
-        else:
-            error = "Mot de passe incorrect."
-    return render_template("login.html", error=error)
+        password = request.form.get("password", "")
+        if ADMIN_PASSWORD and password == ADMIN_PASSWORD:
+            session.clear()
+            session["is_admin"] = True
+            session.permanent = True
+            return redirect(url_for("admin_dashboard"))
+        error = "Mot de passe administrateur invalide."
+
+    return render_template("admin_login.html", error=error)
 
 
-@app.route("/admin/logout")
-def logout():
-    session.pop("admin", None)
-    return redirect(url_for("index"))
-
-
-@app.route("/ajouter")
+@app.route("/admin/logout", methods=["POST"])
 @admin_required
-def add():
-    return render_template("add.html", max_photos=MAX_PHOTOS)
+def admin_logout():
+    session.clear()
+    return redirect(url_for("admin_login"))
 
 
-@app.route("/api/products", methods=["POST"])
+@app.route("/admin", methods=["GET", "POST"])
 @admin_required
-def create_product():
-    f = request.form
-    name = f.get("name", "").strip()[:90]
-    cat = f.get("cat", "").strip()
-    desc = f.get("desc", "").strip()[:1200]
-    try:
-        price = float(f.get("price", "").replace(",", "."))
-        old = float(f["old"].replace(",", ".")) if f.get("old", "").strip() else None
-    except ValueError:
-        return jsonify(ok=False, error="Prix invalide."), 400
-    photos = [x for x in request.files.getlist("photos") if x and x.filename][:MAX_PHOTOS]
-    if len(name) < 2:
-        return jsonify(ok=False, error="Entrez le nom de l'article."), 400
-    if cat not in CAT_NAME:
-        return jsonify(ok=False, error="Choisissez une catégorie."), 400
-    if not 0 < price < 10_000_000:
-        return jsonify(ok=False, error="Prix invalide."), 400
-    if not photos:
-        return jsonify(ok=False, error="Ajoutez au moins une photo."), 400
+def admin_dashboard():
+    products = load_products()
 
-    pid = f"{slugify(name)}-{secrets.token_hex(2)}"
-    image_urls = []
-    public_ids = []
-    saved = 0
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        category = request.form.get("category", "Général").strip() or "Général"
+        price = parse_price(request.form.get("price", "0"))
+        description = request.form.get("description", "").strip()
+        image_file = request.files.get("image")
 
-    if CLOUDINARY_ENABLED:
-        folder_cloud = f"nunuabk/products/{pid}"
-        for n, ph in enumerate(photos, 1):
-            res = cloudinary.uploader.upload(
-                ph,
-                folder=folder_cloud,
-                public_id=f"{n:02d}",
-                overwrite=True,
-                resource_type="image",
-                quality="auto",
-                fetch_format="auto",
-                transformation=[{"width": 1400, "crop": "limit"}],
-            )
-            image_urls.append(res["secure_url"])
-            public_ids.append(res["public_id"])
-            saved += 1
-    else:
-        folder = UPLOAD_DIR / pid
-        folder.mkdir(parents=True, exist_ok=True)
-        for n, ph in enumerate(photos, 1):
-            ext = Path(ph.filename).suffix.lower()
-            if ext not in IMG_EXT:
+        if not name:
+            flash("Le nom du produit est obligatoire.", "error")
+            return redirect(url_for("admin_dashboard"))
+
+        image_url = ""
+        public_id = ""
+
+        if image_file and image_file.filename:
+            safe_name = secure_filename(image_file.filename)
+            ext = Path(safe_name).suffix.lower()
+            if ext not in ALLOWED_EXTENSIONS:
                 ext = ".jpg"
-            dest = folder / f"{n:02d}{ext}"
-            ph.save(dest)
-            image_urls.append(url_for("static", filename=f"uploads/{pid}/{dest.name}"))
-            saved += 1
 
-    with _lock:
-        items = load_products()
-        items.append(
-            dict(
-                id=pid,
-                name=name,
-                cat=cat,
-                price=price,
-                old=old if old and old > price else None,
-                desc=desc or "Article de qualité sélectionné par nos soins.",
-                created=time.time(),
-                image_urls=image_urls,
-                cloudinary_ids=public_ids,
-            )
+            if CLOUDINARY_ENABLED:
+                upload_result = cloudinary.uploader.upload(
+                    image_file,
+                    folder="nunuabk/products",
+                    transformation=[
+                        {"width": 1200, "crop": "limit"},
+                        {"quality": "auto:eco"},
+                    ],
+                    resource_type="image",
+                )
+                image_url = upload_result.get("secure_url", "")
+                public_id = upload_result.get("public_id", "")
+            else:
+                LOCAL_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+                filename = f"{uuid.uuid4().hex}{ext}"
+                dest = LOCAL_UPLOADS_DIR / filename
+                image_file.save(dest)
+                image_url = url_for("static", filename=f"uploads/{filename}")
+
+        products.insert(
+            0,
+            {
+                "id": uuid.uuid4().hex[:8],
+                "name": name,
+                "category": category,
+                "price": price,
+                "description": description,
+                "image_url": image_url,
+                "public_id": public_id,
+            },
         )
-        save_products(items)
-    return jsonify(ok=True, url=url_for("product", pid=pid), photos=saved)
+        save_products(products)
+        flash("Produit ajouté avec succès.", "success")
+        return redirect(url_for("admin_dashboard"))
+
+    return render_template("admin.html", products=products)
 
 
-@app.route("/api/products/<pid>/delete", methods=["POST"])
+@app.route("/admin/delete/<product_id>", methods=["POST"])
 @admin_required
-def delete_product(pid):
-    if not re.fullmatch(r"[a-z0-9-]+", pid):
-        return jsonify(ok=False, error="ID invalide."), 400
-    with _lock:
-        items = load_products()
-        target = next((p for p in items if p["id"] == pid), None)
-        remaining = [p for p in items if p["id"] != pid]
+def admin_delete_product(product_id: str):
+    products = load_products()
+    remaining = []
+    deleted_item = None
+
+    for item in products:
+        if item.get("id") == product_id:
+            deleted_item = item
+        else:
+            remaining.append(item)
+
+    if deleted_item:
+        public_id = deleted_item.get("public_id")
+        if CLOUDINARY_ENABLED and public_id:
+            cloudinary.uploader.destroy(public_id, invalidate=True)
+        else:
+            image_url = deleted_item.get("image_url", "")
+            if "/static/uploads/" in image_url:
+                local_path = LOCAL_UPLOADS_DIR / Path(image_url).name
+                if local_path.exists():
+                    local_path.unlink(missing_ok=True)
         save_products(remaining)
+        flash("Produit supprimé.", "success")
 
-    if target and CLOUDINARY_ENABLED and target.get("cloudinary_ids"):
-        cloudinary.api.delete_resources(target["cloudinary_ids"], invalidate=True)
-    shutil.rmtree(UPLOAD_DIR / pid, ignore_errors=True)
-    return jsonify(ok=True)
-
-
-# ── Commandes ──
-@app.route("/api/order", methods=["POST"])
-def order():
-    d = request.get_json(silent=True) or {}
-    p = next((x for x in load_products() if x["id"] == str(d.get("product", ""))), None)
-    name = str(d.get("name", "")).strip()[:80]
-    phone = re.sub(r"[^\d+]", "", str(d.get("phone", "")))
-    address = str(d.get("address", "")).strip()[:200]
-    note = str(d.get("note", "")).strip()[:300]
-    try:
-        qty = int(d.get("qty", 1))
-    except (TypeError, ValueError):
-        qty = 0
-    errors = {}
-    if not p:
-        errors["product"] = "Produit introuvable."
-    if len(name) < 2:
-        errors["name"] = "Entrez votre nom."
-    if not 8 <= len(phone.replace("+", "")) <= 15:
-        errors["phone"] = "Numéro de téléphone invalide."
-    if len(address) < 3:
-        errors["address"] = "Indiquez une adresse de livraison."
-    if not 1 <= qty <= 20:
-        errors["qty"] = "Quantité entre 1 et 20."
-    if errors:
-        return jsonify(ok=False, errors=errors), 400
-
-    total = round(p["price"] * qty, 2)
-    with _lock:
-        orders = json.loads(ORDERS_FILE.read_text("utf-8")) if ORDERS_FILE.exists() else []
-        ref = f"AUR-{len(orders) + 1001}"
-        orders.append(
-            dict(
-                ref=ref,
-                date=time.strftime("%Y-%m-%d %H:%M:%S"),
-                product=p["id"],
-                product_name=p["name"],
-                qty=qty,
-                total=total,
-                name=name,
-                phone=phone,
-                address=address,
-                note=note,
-            )
-        )
-        _atomic_write_json(ORDERS_FILE, orders)
-
-    wa = None
-    if WHATSAPP:
-        msg = (
-            f"Bonjour, je souhaite commander ({ref}) :\n• {p['name']} × {qty}\n• Total : {total} {CURRENCY}\n"
-            f"• Nom : {name}\n• Adresse : {address}"
-        )
-        wa = f"https://wa.me/{WHATSAPP}?text={quote(msg)}"
-    return jsonify(ok=True, ref=ref, total=total, whatsapp=wa)
+    return redirect(url_for("admin_dashboard"))
 
 
 @app.errorhandler(404)
-def not_found(_):
+def not_found(_error):
     return render_template("404.html"), 404
 
 
 if __name__ == "__main__":
-    app.run(debug=DEBUG_MODE, host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+    debug_enabled = os.environ.get("FLASK_DEBUG", "0") == "1"
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host="0.0.0.0", port=port, debug=debug_enabled)
