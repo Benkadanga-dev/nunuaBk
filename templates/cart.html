@@ -22,9 +22,12 @@
 </head>
 <body>
   <header class="nav scrolled">
-    <a class="brand" href="{{ url_for('index') }}">
-      {% for ch in boutique_nom %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}
-    </a>
+    <div class="nav-left">
+      <a class="home-pill" href="{{ url_for('index') }}" aria-label="Retour à l'accueil">← Home</a>
+      <a class="brand" href="{{ url_for('index') }}">
+        {% for ch in boutique_nom %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}
+      </a>
+    </div>
     <nav class="nav-links">
       <a href="{{ url_for('index') }}#catalogue">Catalogue</a>
       <a href="{{ url_for('cart_view') }}">Panier ({{ total_qty }})</a>
