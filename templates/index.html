@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div>
+  <div class="hero-in">
+    <p class="eyebrow reveal">Nouvelle collection</p>
+    <h1 class="brand brand-xl" aria-label="{{ site_name }}">{% for ch in site_name %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}</h1>
+    <p class="lead reveal" style="--d:.5s">{{ tagline }}</p>
+    <div class="hero-cta reveal" style="--d:.7s">
+      <a class="btn btn-gold" href="#catalogue">Explorer le catalogue</a>
+      <a class="btn btn-ghost" href="#a-propos">Pourquoi nous</a>
+    </div>
+  </div>
+  <a class="scroll-cue" href="#catalogue" aria-label="Défiler"><span></span></a>
+</section>
+
+<div class="marquee" aria-hidden="true">
+  <div class="marquee-track">
+    {% for _ in range(2) %}<span>Livraison rapide</span><i>✦</i><span>Paiement à la livraison</span><i>✦</i><span>Qualité garantie</span><i>✦</i><span>Service client 7j/7</span><i>✦</i>{% endfor %}
+  </div>
+</div>
+
+<section class="section" id="catalogue">
+  <div class="section-head reveal">
+    <p class="eyebrow">Catalogue</p>
+    <h2>Choisissez votre univers</h2>
+  </div>
+
+  <div class="tabs reveal" id="tabs" role="tablist">
+    <span class="tab-pill" id="pill"></span>
+    <button class="tab active" data-cat="all" role="tab">Tout <em>{{ products|length }}</em></button>
+    {% for c in categories %}
+    <button class="tab" data-cat="{{ c.id }}" role="tab"><span class="ti">{{ c.icon }}</span> {{ c.name }}
+      <em>{{ products|selectattr('cat','equalto',c.id)|list|length }}</em></button>
+    {% endfor %}
+  </div>
+
+  <div class="grid" id="grid">
+    {% for p in products %}
+    <a class="card reveal" data-cat="{{ p.cat }}" href="{{ url_for('product', pid=p.id) }}" style="--d:{{ (loop.index0 % 4) * 0.08 }}s">
+      <div class="card-media">
+        <img class="m1" src="{{ p.images[0] }}" alt="{{ p.name }}" loading="lazy">
+        {% if p.images|length > 1 %}<img class="m2" src="{{ p.images[1] }}" alt="" loading="lazy">{% endif %}
+        {% if p.discount %}<span class="badge">-{{ p.discount }}%</span>{% endif %}
+        <span class="card-view">Voir le produit →</span>
+      </div>
+      <div class="card-body">
+        <span class="card-cat">{{ p.cat_name }}</span>
+        <h3>{{ p.name }}</h3>
+        <div class="price">{{ p.price|money }}{% if p.old %} <s>{{ p.old|money }}</s>{% endif %}</div>
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="section promise" id="a-propos">
+  <div class="section-head reveal">
+    <p class="eyebrow">Notre promesse</p>
+    <h2>Le détail fait la différence</h2>
+  </div>
+  <div class="features">
+    <div class="feat reveal"><b>01</b><h3>Sélection exigeante</h3><p>Chaque article est testé et choisi pour sa qualité, son design et sa durabilité.</p></div>
+    <div class="feat reveal" style="--d:.1s"><b>02</b><h3>Livraison rapide</h3><p>Commandez en 30 secondes, nous vous rappelons pour confirmer et livrer chez vous.</p></div>
+    <div class="feat reveal" style="--d:.2s"><b>03</b><h3>Paiement serein</h3><p>Réglez à la réception de votre commande. Aucun risque, aucune surprise.</p></div>
+  </div>
+</section>
+{% endblock %}

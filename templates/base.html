@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ site_name }} — Boutique{% endblock %}</title>
+  <meta name="description" content="{{ tagline }}">
+  <meta name="theme-color" content="#0b0c10">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <div class="loader" id="loader" aria-hidden="true">
+    <div class="brand brand-lg">{% for ch in site_name %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}</div>
+    <div class="loader-line"></div>
+  </div>
+
+  <header class="nav" id="nav">
+    <a class="brand" href="{{ url_for('index') }}" aria-label="{{ site_name }}">
+      {% for ch in site_name %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}
+    </a>
+    <nav class="nav-links">
+      <a href="{{ url_for('index') }}#catalogue">Catalogue</a>
+      <a href="{{ url_for('index') }}#a-propos">Notre promesse</a>
+      <a href="#contact">Contact</a>
+      {% if is_admin %}<a href="{{ url_for('add') }}">Ajouter</a>{% endif %}
+    </nav>
+    <a class="btn btn-sm btn-ghost" href="{{ url_for('index') }}#catalogue">Découvrir</a>
+  </header>
+
+  <main>{% block content %}{% endblock %}</main>
+
+  <footer class="footer" id="contact">
+    <div class="footer-in">
+      <div>
+        <div class="brand">{% for ch in site_name %}<span style="--i:{{ loop.index0 }}">{{ ch }}</span>{% endfor %}</div>
+        <p class="muted">{{ tagline }}</p>
+      </div>
+      <div>
+        <h4>Contact</h4>
+        <p class="muted">{{ city }}<br>{{ contact_email }}{% if whatsapp %}<br><a href="https://wa.me/{{ whatsapp }}" target="_blank" rel="noopener">WhatsApp</a>{% endif %}</p>
+      </div>
+      <div>
+        <h4>Boutique</h4>
+        <p class="muted">{% for c in categories %}<a href="{{ url_for('index', cat=c.id) }}#catalogue">{{ c.name }}</a><br>{% endfor %}</p>
+      </div>
+    </div>
+    <div class="copy">© {{ year }} {{ site_name }} — Tous droits réservés.</div>
+  </footer>
+
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

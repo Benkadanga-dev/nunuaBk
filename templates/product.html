@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} — {{ site_name }}{% endblock %}
+{% block content %}
+<section class="pd">
+  <nav class="crumbs"><a href="{{ url_for('index') }}">Accueil</a> / <a href="{{ url_for('index') }}#{{ p.cat }}">{{ p.cat_name }}</a> / <span>{{ p.name }}</span></nav>
+
+  <div class="pd-grid">
+    <div class="gallery" id="gallery" data-images='{{ p.images|tojson }}' data-name="{{ p.name }}">
+      <div class="stage" id="stage" tabindex="0" aria-label="Image du produit. Maintenez 5 secondes pour faire défiler, cliquez pour agrandir.">
+        <div class="track" id="track"></div>
+        <span class="badge" {% if not p.discount %}hidden{% endif %}>-{{ p.discount }}%</span>
+        <span class="counter" id="counter">1 / {{ p.images|length }}</span>
+        <button class="arrow prev" id="prev" aria-label="Précédent">‹</button>
+        <button class="arrow next" id="next" aria-label="Suivant">›</button>
+        <div class="hold-bar"><span id="holdBar"></span></div>
+        <div class="stage-hint" id="hint"><i></i>Maintenez pour faire défiler · Cliquez pour agrandir</div>
+      </div>
+      <div class="thumbs" id="thumbs">
+        {% for src in p.images %}
+        <button class="thumb{% if loop.first %} on{% endif %}" data-i="{{ loop.index0 }}" aria-label="Image {{ loop.index }}"><img src="{{ src }}" alt="" loading="lazy"></button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="info">
+      <span class="card-cat">{{ p.cat_name }}</span>
+      <h1>{{ p.name }}</h1>
+      <div class="price price-lg">{{ p.price|money }}{% if p.old %} <s>{{ p.old|money }}</s> <span class="save">Économisez {{ (p.old - p.price)|money }}</span>{% endif %}</div>
+      <p class="pd-desc">{{ p.desc }}</p>
+      <ul class="specs">{% for s in p.specs %}<li>{{ s }}</li>{% endfor %}</ul>
+
+      <div class="buy">
+        <button class="btn btn-gold btn-lg js-order">Commander maintenant</button>
+        {% if whatsapp %}<a class="btn btn-ghost btn-lg" target="_blank" rel="noopener"
+           href="https://wa.me/{{ whatsapp }}?text={{ ('Bonjour, je suis intéressé par : ' ~ p.name)|urlencode }}">Question ? WhatsApp</a>{% endif %}
+      </div>
+      <div class="trust">
+        <span>🚚 Livraison rapide</span><span>💵 Paiement à la livraison</span><span>🛡️ Qualité garantie</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-head" style="margin-top:6rem"><p class="eyebrow">À découvrir aussi</p><h2>Vous aimerez peut-être</h2></div>
+  <div class="grid">
+    {% for r in related %}
+    <a class="card reveal" href="{{ url_for('product', pid=r.id) }}" style="--d:{{ loop.index0 * 0.08 }}s">
+      <div class="card-media"><img class="m1" src="{{ r.images[0] }}" alt="{{ r.name }}" loading="lazy">
+        {% if r.images|length > 1 %}<img class="m2" src="{{ r.images[1] }}" alt="" loading="lazy">{% endif %}
+        {% if r.discount %}<span class="badge">-{{ r.discount }}%</span>{% endif %}
+        <span class="card-view">Voir le produit →</span></div>
+      <div class="card-body"><span class="card-cat">{{ r.cat_name }}</span><h3>{{ r.name }}</h3>
+        <div class="price">{{ r.price|money }}{% if r.old %} <s>{{ r.old|money }}</s>{% endif %}</div></div>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+
+<div class="lb" id="lb" hidden>
+  <button class="lb-close" id="lbClose" aria-label="Fermer">✕</button>
+  <button class="arrow prev" id="lbPrev" aria-label="Précédent">‹</button>
+  <div class="lb-stage"><img id="lbImg" alt=""></div>
+  <button class="arrow next" id="lbNext" aria-label="Suivant">›</button>
+  <div class="lb-foot"><span id="lbCount"></span><div class="lb-thumbs" id="lbThumbs"></div></div>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <button class="lb-close" id="mClose" aria-label="Fermer">✕</button>
+    <div id="mForm">
+      <p class="eyebrow">Commande rapide</p>
+      <h3 id="mTitle">{{ p.name }}</h3>
+      <form id="orderForm" novalidate>
+        <input type="hidden" name="product" value="{{ p.id }}">
+        <div class="row">
+          <label class="field"><span>Nom complet</span><input name="name" autocomplete="name" required placeholder="Ex : Jean Mukendi"><small></small></label>
+          <label class="field"><span>Téléphone</span><input name="phone" type="tel" autocomplete="tel" required placeholder="+243 …"><small></small></label>
+        </div>
+        <label class="field"><span>Adresse de livraison</span><input name="address" autocomplete="street-address" required placeholder="Quartier, avenue, n°"><small></small></label>
+        <label class="field"><span>Note (facultatif)</span><input name="note" placeholder="Couleur, taille, précisions…"></label>
+        <div class="row row-end">
+          <div class="field"><span>Quantité</span>
+            <div class="qty"><button type="button" id="qMinus">−</button><input name="qty" id="qty" value="1" inputmode="numeric" readonly><button type="button" id="qPlus">+</button></div></div>
+          <div class="total"><span>Total</span><b id="total" data-unit="{{ p.price }}">{{ p.price|money }}</b></div>
+        </div>
+        <button class="btn btn-gold btn-lg btn-block" id="mSubmit" type="submit">Confirmer la commande</button>
+        <p class="muted small center">Paiement à la livraison · Nous vous appelons pour confirmer.</p>
+      </form>
+    </div>
+    <div id="mDone" hidden class="done">
+      <svg class="check" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M14 27l8 8 16-17"/></svg>
+      <h3>Merci ! Commande enregistrée</h3>
+      <p class="muted">Référence <b id="mRef"></b> · Total <b id="mTotal"></b><br>Nous vous contactons très vite pour la livraison.</p>
+      <a class="btn btn-ghost" id="mWa" target="_blank" rel="noopener" hidden>Envoyer aussi sur WhatsApp</a>
+      <button class="btn btn-gold" id="mOk">Continuer mes achats</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>window.CURRENCY = {{ currency|tojson }};</script>
+<script src="{{ url_for('static', filename='js/product.js') }}"></script>
+{% endblock %}
