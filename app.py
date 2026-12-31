@@ -1,10 +1,10 @@
 from datetime import datetime
+from functools import wraps
 import json
 import os
-import uuid
-from functools import wraps
 from pathlib import Path
 from urllib.parse import quote
+import uuid
 
 import cloudinary
 import cloudinary.uploader
@@ -25,10 +25,12 @@ DATA_DIR = BASE_DIR / "data"
 PRODUCTS_FILE = DATA_DIR / "products.json"
 LOCAL_UPLOADS_DIR = BASE_DIR / "static" / "uploads"
 
-ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif"}
 
 CATEGORY_ICONS = {
     "robes": "👗",
+    "pantalons": "👖",
+    "ensembles": "🧥",
     "chaussures": "👟",
     "sacs": "👜",
     "accessoires": "⌚",
@@ -118,7 +120,10 @@ def normalize_product(raw: dict) -> dict:
 def load_products() -> list[dict]:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not PRODUCTS_FILE.exists():
-        PRODUCTS_FILE.write_text("[]", encoding="utf-8")
+        try:
+            PRODUCTS_FILE.write_text("[]", encoding="utf-8")
+        except OSError:
+            pass
         return []
     try:
         data = json.loads(PRODUCTS_FILE.read_text(encoding="utf-8"))
@@ -129,14 +134,21 @@ def load_products() -> list[dict]:
         return []
 
 
-def save_products(products: list[dict]) -> None:
+def save_products(products: list[dict]) -> bool:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(products, ensure_ascii=False, indent=2)
     tmp_file = PRODUCTS_FILE.with_suffix(".json.tmp")
-    tmp_file.write_text(
-        json.dumps(products, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    os.replace(tmp_file, PRODUCTS_FILE)
+    try:
+        tmp_file.write_text(payload, encoding="utf-8")
+        os.replace(tmp_file, PRODUCTS_FILE)
+        return True
+    except OSError as exc:
+        app.logger.exception("Échec sauvegarde products.json : %s", exc)
+        try:
+            PRODUCTS_FILE.write_text(payload, encoding="utf-8")
+            return True
+        except OSError:
+            return False
 
 
 def build_categories(products: list[dict]) -> list[dict]:
@@ -310,24 +322,47 @@ def admin_dashboard():
             if ext not in ALLOWED_EXTENSIONS:
                 ext = ".jpg"
 
+            try:
+                image_file.stream.seek(0)
+            except (AttributeError, OSError):
+                pass
+
             if CLOUDINARY_ENABLED:
-                upload_result = cloudinary.uploader.upload(
-                    image_file,
-                    folder="nunuabk/products",
-                    transformation=[
-                        {"width": 1200, "crop": "limit"},
-                        {"quality": "auto:eco"},
-                    ],
-                    resource_type="image",
-                )
-                image_url = upload_result.get("secure_url", "")
-                public_id = upload_result.get("public_id", "")
+                try:
+                    upload_result = cloudinary.uploader.upload(
+                        image_file.stream,
+                        folder="nunuabk/products",
+                        transformation=[
+                            {
+                                "width": 1000,
+                                "height": 1250,
+                                "crop": "pad",
+                                "background": "auto",
+                            },
+                            {"quality": "auto:eco"},
+                        ],
+                        resource_type="image",
+                    )
+                    image_url = upload_result.get("secure_url", "")
+                    public_id = upload_result.get("public_id", "")
+                except Exception as exc:
+                    app.logger.exception("Échec upload Cloudinary : %s", exc)
+                    flash(
+                        "Impossible d'envoyer l'image sur Cloudinary. Vérifie la photo ou réessaie.",
+                        "error",
+                    )
+                    return redirect(url_for("admin_dashboard"))
             else:
                 LOCAL_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
                 filename = f"{uuid.uuid4().hex}{ext}"
                 dest = LOCAL_UPLOADS_DIR / filename
-                image_file.save(dest)
-                image_url = url_for("static", filename=f"uploads/{filename}")
+                try:
+                    image_file.save(dest)
+                    image_url = url_for("static", filename=f"uploads/{filename}")
+                except OSError as exc:
+                    app.logger.exception("Échec sauvegarde locale image : %s", exc)
+                    flash("Impossible d'enregistrer l'image localement.", "error")
+                    return redirect(url_for("admin_dashboard"))
 
         cat_id = _slug_cat(category)
         images = [image_url] if image_url else []
@@ -348,7 +383,10 @@ def admin_dashboard():
                 "public_id": public_id,
             },
         )
-        save_products(products)
+        if not save_products(products):
+            flash("Erreur lors de l'enregistrement du catalogue.", "error")
+            return redirect(url_for("admin_dashboard"))
+
         flash("Produit ajouté avec succès.", "success")
         return redirect(url_for("admin_dashboard"))
 
@@ -371,7 +409,10 @@ def admin_delete_product(product_id: str):
     if deleted_item:
         public_id = deleted_item.get("public_id")
         if CLOUDINARY_ENABLED and public_id:
-            cloudinary.uploader.destroy(public_id, invalidate=True)
+            try:
+                cloudinary.uploader.destroy(public_id, invalidate=True)
+            except Exception as exc:
+                app.logger.exception("Échec suppression Cloudinary : %s", exc)
         else:
             image_url = deleted_item.get("image_url", "")
             if "/static/uploads/" in image_url:
