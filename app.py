@@ -35,6 +35,19 @@ WHATSAPP_NUMBER = os.environ.get("WHATSAPP_NUMBER", "243982537479")
 CURRENCY = os.environ.get("CURRENCY", "$")
 CITY = os.environ.get("CITY", "BUKAVU")
 
+
+@app.template_filter("money")
+def money_filter(value):
+    try:
+        amount = float(value or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    formatted = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
+    if formatted.endswith(",00"):
+        formatted = formatted[:-3]
+    return f"{formatted} {CURRENCY}".strip()
+
+
 CLOUDINARY_ENABLED = all([
     os.environ.get("CLOUDINARY_CLOUD_NAME"),
     os.environ.get("CLOUDINARY_API_KEY"),
