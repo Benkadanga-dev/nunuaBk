@@ -27,6 +27,12 @@ LOCAL_UPLOADS_DIR = BASE_DIR / "static" / "uploads"
 
 ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif"}
 
+STOCK_LABELS = {
+    "in_stock": "En stock",
+    "reserved": "Réservé",
+    "sold_out": "Vendu",
+}
+
 CATEGORY_ICONS = {
     "robes": "👗",
     "pantalons": "👖",
@@ -96,6 +102,7 @@ def _slug_cat(label: str) -> str:
 
 def normalize_product(raw: dict) -> dict:
     item = dict(raw or {})
+    pid = str(item.get("id") or uuid.uuid4().hex[:8])
     cat_label = (item.get("category") or item.get("cat_name") or "Général").strip() or "Général"
     cat_id = (item.get("cat") or _slug_cat(cat_label)).strip()
 
@@ -106,10 +113,17 @@ def normalize_product(raw: dict) -> dict:
 
     public_ids = item.get("public_ids")
     if not isinstance(public_ids, list):
-        pid = item.get("public_id")
-        public_ids = [pid] if pid else []
+        single_pid = item.get("public_id")
+        public_ids = [single_pid] if single_pid else []
 
-    item["id"] = str(item.get("id") or uuid.uuid4().hex[:8])
+    status = str(item.get("status") or "in_stock").strip()
+    if status not in STOCK_LABELS:
+        status = "in_stock"
+
+    sku = str(item.get("sku") or f"SKY-{pid[:6].upper()}")
+
+    item["id"] = pid
+    item["sku"] = sku
     item["category"] = cat_label
     item["cat"] = cat_id
     item["cat_name"] = cat_label
@@ -120,6 +134,8 @@ def normalize_product(raw: dict) -> dict:
     item["old"] = parse_price(str(item.get("old", 0))) if item.get("old") else 0.0
     item["discount"] = int(item.get("discount") or 0)
     item["description"] = str(item.get("description") or "")
+    item["status"] = status
+    item["status_label"] = STOCK_LABELS[status]
     return item
 
 
@@ -171,18 +187,23 @@ def build_categories(products: list[dict]) -> list[dict]:
     return sorted(seen.values(), key=lambda c: c["name"].lower())
 
 
-def get_cart() -> dict[str, int]:
+def get_cart() -> list[dict]:
     raw_cart = session.get("cart")
-    if not isinstance(raw_cart, dict):
-        return {}
-    cleaned = {}
-    for pid, qty in raw_cart.items():
-        try:
-            q = int(qty)
-            if q > 0:
-                cleaned[str(pid)] = q
-        except (TypeError, ValueError):
+    if not isinstance(raw_cart, list):
+        return []
+    cleaned = []
+    for entry in raw_cart:
+        if not isinstance(entry, dict):
             continue
+        pid = str(entry.get("pid") or "").strip()
+        variant = str(entry.get("variant") or "Modèle standard").strip()
+        img_url = str(entry.get("img_url") or "").strip()
+        try:
+            qty = int(entry.get("qty", 1))
+        except (TypeError, ValueError):
+            qty = 1
+        if pid and qty > 0:
+            cleaned.append({"pid": pid, "variant": variant, "qty": qty, "img_url": img_url})
     return cleaned
 
 
@@ -219,7 +240,8 @@ def inject_shop_config():
         "is_admin": bool(session.get("is_admin")),
         "cloudinary_enabled": CLOUDINARY_ENABLED,
         "categories": build_categories(products),
-        "cart_count": sum(cart.values()),
+        "cart_count": sum(row["qty"] for row in cart),
+        "stock_labels": STOCK_LABELS,
     }
 
 
@@ -242,6 +264,7 @@ def index():
             p
             for p in filtered
             if search in p.get("name", "").lower()
+            or search in p.get("sku", "").lower()
             or search in p.get("description", "").lower()
             or search in p.get("category", "").lower()
         ]
@@ -263,19 +286,30 @@ def product(pid: str):
         return render_template("404.html"), 404
 
     qty = max(1, int(request.args.get("qty", 1) or 1))
+    variant = (request.args.get("variant") or "Modèle #1").strip()
+    imgs = item.get("images") or [item.get("image_url", "")]
+    chosen_img = imgs[0] if imgs else ""
     total = round(parse_price(str(item.get("price", 0))) * qty, 2)
-    wa_text = (
-        f"Bonjour {BOUTIQUE_NOM} ({CITY}), je souhaite commander :\n"
-        f"- Produit : {item.get('name')}\n"
-        f"- Quantité : {qty}\n"
-        f"- Total : {CURRENCY}{total:.2f}"
-    )
+    stamp = datetime.now().strftime("%d/%m %H:%M")
+
+    wa_lines = [
+        f"Bonjour {BOUTIQUE_NOM} ({CITY}) — {stamp}",
+        f"• Réf : {item.get('sku')} | {item.get('category')} ({item.get('status_label')})",
+        f"• Article : {item.get('name')}",
+        f"• Motif / Couleur : {variant}",
+        f"• Quantité : {qty}",
+        f"• Sous-total : {total:.2f} {CURRENCY}",
+    ]
+    if chosen_img.startswith("http"):
+        wa_lines.append(f"• Photo : {chosen_img}")
+
     return render_template(
         "product.html",
         product=item,
         qty=qty,
         total=total,
-        whatsapp_url=build_whatsapp_url(wa_text),
+        variant=variant,
+        whatsapp_url=build_whatsapp_url("\n".join(wa_lines)),
     )
 
 
@@ -293,44 +327,80 @@ def cart_view():
     items = []
     subtotal = 0.0
     total_qty = 0
-    lines = []
+    stamp = datetime.now().strftime("%d/%m %H:%M")
+    order_lines = [f"Bonjour {BOUTIQUE_NOM} ({CITY}) — Bon de commande ({stamp}) :"]
 
-    for pid, qty in cart.items():
-        prod = by_id.get(pid)
+    for idx, entry in enumerate(cart, start=1):
+        prod = by_id.get(entry["pid"])
         if not prod:
             continue
+        qty = entry["qty"]
+        variant = entry["variant"] or "Modèle #1"
+        img_url = entry["img_url"] or prod.get("image_url", "")
         line_total = round(parse_price(str(prod.get("price", 0))) * qty, 2)
         subtotal = round(subtotal + line_total, 2)
         total_qty += qty
-        items.append({"product": prod, "qty": qty, "line_total": line_total})
-        lines.append(f"- {prod.get('name')} x{qty} ({CURRENCY}{line_total:.2f})")
 
-    wa_message = (
-        f"Bonjour {BOUTIQUE_NOM} ({CITY}), je souhaite commander :\n"
-        + "\n".join(lines)
-        + f"\nTotal : {CURRENCY}{subtotal:.2f}"
-    )
+        items.append({
+            "index": idx,
+            "product": prod,
+            "variant": variant,
+            "img_url": img_url,
+            "qty": qty,
+            "line_total": line_total,
+        })
+
+        order_lines.append(
+            f"{idx}. [{prod.get('sku')}] {prod.get('name')} ({prod.get('category')} • {prod.get('status_label')}) — {variant} x{qty} = {line_total:.2f} {CURRENCY}"
+        )
+        if img_url.startswith("http"):
+            order_lines.append(f"   Photo : {img_url}")
+
+    order_lines.append(f"TOTAL : {subtotal:.2f} {CURRENCY}")
+    summary_text = "\n".join(order_lines)
+
     return render_template(
         "cart.html",
         items=items,
         subtotal=subtotal,
         total_qty=total_qty,
-        whatsapp_url=build_whatsapp_url(wa_message) if items else "",
+        summary_text=summary_text,
+        whatsapp_url=build_whatsapp_url(summary_text) if items else "",
     )
 
 
 @app.route("/cart/add/<pid>", methods=["POST"])
 def cart_add(pid: str):
     products = load_products()
-    if not any(p["id"] == pid for p in products):
+    prod = next((p for p in products if p["id"] == pid), None)
+    if not prod:
         return redirect(url_for("index"))
 
-    qty = max(1, int(request.form.get("qty", 1) or 1))
+    if prod.get("status") == "sold_out":
+        flash("Cet article est marqué Vendu.", "error")
+        return redirect(url_for("product", pid=pid))
+
+    qty = max(1, min(50, int(request.form.get("qty", 1) or 1)))
+    variant = (request.form.get("variant") or "Modèle #1").strip()
+    imgs = prod.get("images") or [prod.get("image_url", "")]
+    img_idx = max(0, min(len(imgs) - 1, int(request.form.get("img_idx", 0) or 0)))
+    img_url = (request.form.get("img_url") or imgs[img_idx] or "").strip()
+
     cart = get_cart()
-    cart[pid] = cart.get(pid, 0) + qty
+    merged = False
+    for row in cart:
+        if row["pid"] == pid and row["variant"] == variant:
+            row["qty"] = min(50, row["qty"] + qty)
+            if img_url:
+                row["img_url"] = img_url
+            merged = True
+            break
+    if not merged:
+        cart.append({"pid": pid, "variant": variant, "qty": qty, "img_url": img_url})
+
     session["cart"] = cart
     session.modified = True
-    flash("Article ajouté au panier.", "success")
+    flash(f"Ajouté au panier : {prod['name']} ({variant}).", "success")
 
     next_url = (request.form.get("next") or request.referrer or "").strip()
     if next_url.startswith("/") and not next_url.startswith("//"):
@@ -338,12 +408,13 @@ def cart_add(pid: str):
     return redirect(url_for("cart_view"))
 
 
-@app.route("/cart/remove/<pid>", methods=["POST"])
-def cart_remove(pid: str):
+@app.route("/cart/remove/<int:index>", methods=["POST"])
+def cart_remove(index: int):
     cart = get_cart()
-    cart.pop(pid, None)
-    session["cart"] = cart
-    session.modified = True
+    if 0 <= index < len(cart):
+        cart.pop(index)
+        session["cart"] = cart
+        session.modified = True
     return redirect(url_for("cart_view"))
 
 
@@ -435,6 +506,10 @@ def admin_dashboard():
         category = request.form.get("category", "Général").strip() or "Général"
         price = parse_price(request.form.get("price", "0"))
         description = request.form.get("description", "").strip()
+        sku_input = request.form.get("sku", "").strip().upper()
+        status = request.form.get("status", "in_stock").strip()
+        if status not in STOCK_LABELS:
+            status = "in_stock"
 
         raw_files = request.files.getlist("images")
         single_file = request.files.get("image")
@@ -465,12 +540,16 @@ def admin_dashboard():
                 )
                 return redirect(url_for("admin_dashboard"))
 
+        pid = uuid.uuid4().hex[:8]
+        sku = sku_input or f"SKY-{pid[:6].upper()}"
         cat_id = _slug_cat(category)
         image_url = uploaded_urls[0] if uploaded_urls else ""
+
         products.insert(
             0,
             {
-                "id": uuid.uuid4().hex[:8],
+                "id": pid,
+                "sku": sku,
                 "name": name,
                 "category": category,
                 "cat": cat_id,
@@ -479,6 +558,7 @@ def admin_dashboard():
                 "old": 0.0,
                 "discount": 0,
                 "description": description,
+                "status": status,
                 "image_url": image_url,
                 "images": uploaded_urls,
                 "public_id": uploaded_ids[0] if uploaded_ids else "",
@@ -489,10 +569,46 @@ def admin_dashboard():
             flash("Erreur lors de l'enregistrement du catalogue.", "error")
             return redirect(url_for("admin_dashboard"))
 
-        flash(f"Produit ajouté ({len(uploaded_urls)} photo(s)).", "success")
+        flash(f"Produit ajouté ({sku} • {len(uploaded_urls)} photo(s)).", "success")
         return redirect(url_for("admin_dashboard"))
 
     return render_template("admin.html", products=products)
+
+
+@app.route("/admin/status/<product_id>", methods=["POST"])
+@admin_required
+def admin_toggle_status(product_id: str):
+    order = ["in_stock", "reserved", "sold_out"]
+    products = load_products()
+    for p in products:
+        if p.get("id") == product_id:
+            cur = p.get("status", "in_stock")
+            nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "in_stock"
+            p["status"] = nxt
+            save_products(products)
+            flash(f"Statut mis à jour : {STOCK_LABELS[nxt]}.", "success")
+            break
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/duplicate/<product_id>", methods=["POST"])
+@admin_required
+def admin_duplicate_product(product_id: str):
+    products = load_products()
+    source = next((p for p in products if p.get("id") == product_id), None)
+    if source:
+        new_id = uuid.uuid4().hex[:8]
+        clone = dict(source)
+        clone["id"] = new_id
+        clone["sku"] = f"SKY-{new_id[:6].upper()}"
+        clone["name"] = f"{source['name']} (Variante)"
+        clone["status"] = "in_stock"
+        clone["public_ids"] = []
+        clone["public_id"] = ""
+        products.insert(0, clone)
+        save_products(products)
+        flash(f"Produit dupliqué ({clone['sku']}).", "success")
+    return redirect(url_for("admin_dashboard"))
 
 
 @app.route("/admin/delete/<product_id>", methods=["POST"])

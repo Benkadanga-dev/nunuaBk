@@ -4,6 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>{{ product.name }} — {{ boutique_nom }}</title>
+  <meta property="og:title" content="{{ product.name }} — {{ product.price|money }}">
+  <meta property="og:description" content="{{ product.sku }} • {{ product.category }} • {{ product.status_label }} ({{ city }})">
+  {% if product.image_url and product.image_url.startswith('http') %}
+    <meta property="og:image" content="{{ product.image_url }}">
+  {% endif %}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
@@ -35,7 +40,7 @@
           <div class="counter"><span id="pdIdx">1</span> / {{ imgs|length }}</div>
           <div class="track">
             {% for src in imgs %}
-              <img src="{{ src }}" alt="{{ product.name }} vue {{ loop.index }}" class="{{ 'on' if loop.first else '' }}">
+              <img src="{{ src }}" alt="{{ product.name }} motif {{ loop.index }}" class="{{ 'on' if loop.first else '' }}">
             {% endfor %}
           </div>
           {% if imgs|length > 1 %}
@@ -51,8 +56,8 @@
         {% if imgs|length > 1 %}
           <div class="thumbs" id="pdThumbs">
             {% for src in imgs %}
-              <button type="button" class="thumb {{ 'on' if loop.first else '' }}" data-idx="{{ loop.index0 }}">
-                <img src="{{ src }}" alt="Miniature {{ loop.index }}">
+              <button type="button" class="thumb {{ 'on' if loop.first else '' }}" data-idx="{{ loop.index0 }}" data-src="{{ src }}">
+                <img src="{{ src }}" alt="Motif {{ loop.index }}">
               </button>
             {% endfor %}
           </div>
@@ -60,7 +65,7 @@
       </div>
 
       <div class="info">
-        <p class="eyebrow">{{ product.category }}</p>
+        <p class="eyebrow">{{ product.sku }} • {{ product.category }} • {{ product.status_label }}</p>
         <h1>{{ product.name }}</h1>
         <p class="price price-lg">
           {{ product.price|money }}
@@ -74,26 +79,42 @@
           <p class="pd-desc">{{ product.description }}</p>
         {% endif %}
 
+        {% if product.status == "sold_out" %}
+          <div class="hero-cta" style="justify-content:flex-start">
+            <span class="btn btn-ghost" style="opacity:.7;cursor:not-allowed">Article vendu</span>
+            <a class="btn btn-ghost" href="{{ url_for('index') }}#catalogue">Voir d'autres modèles</a>
+          </div>
+        {% else %}
+          <form action="{{ url_for('cart_add', pid=product.id) }}" method="post" class="buy" id="pdCartForm">
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <input type="hidden" name="img_idx" id="imgIdxInput" value="0">
+            <input type="hidden" name="img_url" id="imgUrlInput" value="{{ imgs[0] if imgs else '' }}">
+
+            <label class="field" style="flex:1 1 100%;margin-bottom:.2rem">
+              <span>Motif / Couleur / Taille</span>
+              <input type="text" name="variant" id="variantInput" value="Motif #1" placeholder="Ex: Rouge, Motif #2, Taille M" required>
+            </label>
+
+            <div class="qty">
+              <button type="button" id="qtyMinus">−</button>
+              <input type="number" name="qty" id="qtyInput" value="{{ qty }}" min="1" max="50">
+              <button type="button" id="qtyPlus">+</button>
+            </div>
+            <button type="submit" class="btn btn-gold btn-lg">Ajouter au panier</button>
+          </form>
+        {% endif %}
+
         <ul class="specs">
-          <li>Catégorie : {{ product.category }}</li>
+          <li>Réf vendeur : {{ product.sku }}</li>
+          <li>Statut : {{ product.status_label }}</li>
           <li>{{ imgs|length }} photo(s) / motif(s)</li>
           <li>Livraison : {{ city }}</li>
-          <li>Commande directe WhatsApp</li>
         </ul>
 
-        <form action="{{ url_for('cart_add', pid=product.id) }}" method="post" class="buy">
-          <input type="hidden" name="next" value="{{ request.path }}">
-          <div class="qty">
-            <button type="button" id="qtyMinus">−</button>
-            <input type="number" name="qty" id="qtyInput" value="{{ qty }}" min="1" max="50">
-            <button type="button" id="qtyPlus">+</button>
-          </div>
-          <button type="submit" class="btn btn-gold btn-lg">Ajouter au panier</button>
-        </form>
-
         <div class="hero-cta" style="justify-content:flex-start">
-          <a class="btn btn-ghost" href="{{ whatsapp_url }}" target="_blank" rel="noopener">Commander cet article sur WhatsApp</a>
-          <a class="btn btn-ghost" href="{{ url_for('cart_view') }}">Voir le panier ({{ cart_count }})</a>
+          <a class="btn btn-ghost" href="{{ whatsapp_url }}" target="_blank" rel="noopener">Commander sur WhatsApp</a>
+          <button type="button" class="btn btn-ghost" id="shareProductBtn">Partager</button>
+          <a class="btn btn-ghost" href="{{ url_for('cart_view') }}">Panier ({{ cart_count }})</a>
         </div>
       </div>
     </div>
@@ -117,6 +138,9 @@
       const idxEl = document.getElementById("pdIdx");
       const bar = document.getElementById("pdHoldBar");
       const hint = document.getElementById("pdHint");
+      const variantInput = document.getElementById("variantInput");
+      const imgIdxInput = document.getElementById("imgIdxInput");
+      const imgUrlInput = document.getElementById("imgUrlInput");
       const holdMs = Number(stage.dataset.holdMs || 3000);
       const intervalMs = Number(stage.dataset.interval || 1600);
 
@@ -127,6 +151,14 @@
       let autoTimer = null;
       let triggeredHold = false;
       let downX = 0;
+
+      function syncVariant(index) {
+        if (imgIdxInput) imgIdxInput.value = String(index);
+        if (imgUrlInput && imgs[index]) imgUrlInput.value = imgs[index].src;
+        if (variantInput && /^Motif #\d+$/i.test(variantInput.value.trim())) {
+          variantInput.value = "Motif #" + (index + 1);
+        }
+      }
 
       function goTo(i) {
         if (!imgs.length) return;
@@ -139,6 +171,7 @@
         });
         thumbs.forEach((t, k) => t.classList.toggle("on", k === current));
         if (idxEl) idxEl.textContent = String(current + 1);
+        syncVariant(current);
       }
 
       function stopAuto() {
@@ -204,17 +237,33 @@
       stage.addEventListener("pointercancel", cancelHold);
       stage.addEventListener("pointerleave", cancelHold);
 
-      const prevBtn = document.getElementById("pdPrev");
-      const nextBtn = document.getElementById("pdNext");
-      if (prevBtn) prevBtn.addEventListener("click", () => { stopAuto(); goTo(current - 1); });
-      if (nextBtn) nextBtn.addEventListener("click", () => { stopAuto(); goTo(current + 1); });
+      document.getElementById("pdPrev")?.addEventListener("click", () => { stopAuto(); goTo(current - 1); });
+      document.getElementById("pdNext")?.addEventListener("click", () => { stopAuto(); goTo(current + 1); });
       thumbs.forEach((t) => t.addEventListener("click", () => { stopAuto(); goTo(Number(t.dataset.idx || 0)); }));
 
       const qtyMinus = document.getElementById("qtyMinus");
       const qtyPlus = document.getElementById("qtyPlus");
       const qtyInput = document.getElementById("qtyInput");
-      if (qtyMinus && qtyInput) qtyMinus.addEventListener("click", () => { qtyInput.value = Math.max(1, (Number(qtyInput.value) || 1) - 1); });
-      if (qtyPlus && qtyInput) qtyPlus.addEventListener("click", () => { qtyInput.value = Math.min(50, (Number(qtyInput.value) || 1) + 1); });
+      qtyMinus?.addEventListener("click", () => { qtyInput.value = Math.max(1, (Number(qtyInput.value) || 1) - 1); });
+      qtyPlus?.addEventListener("click", () => { qtyInput.value = Math.min(50, (Number(qtyInput.value) || 1) + 1); });
+
+      const shareBtn = document.getElementById("shareProductBtn");
+      shareBtn?.addEventListener("click", async () => {
+        const shareData = {
+          title: "{{ product.name }} — {{ boutique_nom }}",
+          text: "{{ product.sku }} • {{ product.price|money }}",
+          url: window.location.href,
+        };
+        if (navigator.share) {
+          try { await navigator.share(shareData); return; } catch (_) {}
+        }
+        try {
+          await navigator.clipboard.writeText(window.location.href);
+          const prev = shareBtn.textContent;
+          shareBtn.textContent = "Lien copié ✓";
+          setTimeout(() => { shareBtn.textContent = prev; }, 1600);
+        } catch (_) {}
+      });
 
       const lb = document.getElementById("lightbox");
       const lbImg = document.getElementById("lbImg");
