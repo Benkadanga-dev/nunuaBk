@@ -53,7 +53,7 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 BOUTIQUE_NOM = os.environ.get("BOUTIQUE_NOM", "SKY_FASHION")
 TAGLINE = os.environ.get("TAGLINE", "L'élégance du quotidien, livrée chez vous.")
 WHATSAPP_NUMBER = os.environ.get("WHATSAPP_NUMBER", "243982537479")
-CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "contact@nunuabk.com")
+CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "faidalaurentia@gmail.com")
 CURRENCY = os.environ.get("CURRENCY", "$")
 CITY = os.environ.get("CITY", "BUKAVU")
 
