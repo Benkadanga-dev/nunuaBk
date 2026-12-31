@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 import os
 import uuid
@@ -44,6 +45,7 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 BOUTIQUE_NOM = os.environ.get("BOUTIQUE_NOM", "SKY_FASHION")
 TAGLINE = os.environ.get("TAGLINE", "L'élégance du quotidien, livrée chez vous.")
 WHATSAPP_NUMBER = os.environ.get("WHATSAPP_NUMBER", "243982537479")
+CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "contact@nunuabk.com")
 CURRENCY = os.environ.get("CURRENCY", "$")
 CITY = os.environ.get("CITY", "BUKAVU")
 
@@ -75,8 +77,19 @@ if CLOUDINARY_ENABLED:
     )
 
 
+def parse_price(raw_value: str) -> float:
+    cleaned = (raw_value or "0").strip().replace(",", ".")
+    try:
+        val = float(cleaned)
+        return val if val >= 0 else 0.0
+    except ValueError:
+        return 0.0
+
+
 def _slug_cat(label: str) -> str:
-    cleaned = "".join(ch.lower() if ch.isalnum() else "-" for ch in (label or "general").strip())
+    cleaned = "".join(
+        ch.lower() if ch.isalnum() else "-" for ch in (label or "general").strip()
+    )
     return cleaned.strip("-") or "general"
 
 
@@ -126,6 +139,20 @@ def save_products(products: list[dict]) -> None:
     os.replace(tmp_file, PRODUCTS_FILE)
 
 
+def build_categories(products: list[dict]) -> list[dict]:
+    seen = {}
+    for p in products:
+        cid = p["cat"]
+        if cid not in seen:
+            label = p["category"]
+            seen[cid] = {
+                "id": cid,
+                "name": label,
+                "icon": CATEGORY_ICONS.get(label.lower(), "✦"),
+            }
+    return sorted(seen.values(), key=lambda c: c["name"].lower())
+
+
 def admin_required(view_func):
     @wraps(view_func)
     def wrapped(*args, **kwargs):
@@ -136,15 +163,6 @@ def admin_required(view_func):
     return wrapped
 
 
-def parse_price(raw_value: str) -> float:
-    cleaned = (raw_value or "0").strip().replace(",", ".")
-    try:
-        val = float(cleaned)
-        return val if val >= 0 else 0.0
-    except ValueError:
-        return 0.0
-
-
 def build_whatsapp_url(message: str) -> str:
     phone = "".join(ch for ch in WHATSAPP_NUMBER if ch.isdigit())
     return f"https://wa.me/{phone}?text={quote(message)}"
@@ -152,21 +170,28 @@ def build_whatsapp_url(message: str) -> str:
 
 @app.context_processor
 def inject_shop_config():
+    clean_phone = "".join(ch for ch in WHATSAPP_NUMBER if ch.isdigit())
+    products = load_products()
     return {
         "site_name": BOUTIQUE_NOM,
         "tagline": TAGLINE,
         "boutique_nom": BOUTIQUE_NOM,
         "whatsapp_number": WHATSAPP_NUMBER,
+        "whatsapp": clean_phone,
+        "contact_email": CONTACT_EMAIL,
         "currency": CURRENCY,
         "city": CITY,
+        "year": datetime.now().year,
+        "is_admin": bool(session.get("is_admin")),
         "cloudinary_enabled": CLOUDINARY_ENABLED,
+        "categories": build_categories(products),
     }
 
 
 @app.route("/")
 def index():
     products = load_products()
-    category = request.args.get("category", "").strip()
+    category = (request.args.get("category") or request.args.get("cat") or "").strip()
     search = request.args.get("q", "").strip().lower()
 
     filtered = products
@@ -186,22 +211,10 @@ def index():
             or search in p.get("category", "").lower()
         ]
 
-    seen = {}
-    for p in products:
-        cid = p["cat"]
-        if cid not in seen:
-            label = p["category"]
-            seen[cid] = {
-                "id": cid,
-                "name": label,
-                "icon": CATEGORY_ICONS.get(label.lower(), "✦"),
-            }
-    categories = sorted(seen.values(), key=lambda c: c["name"].lower())
-
     return render_template(
         "index.html",
         products=filtered,
-        categories=categories,
+        categories=build_categories(products),
         active_category=category,
         search_query=request.args.get("q", "").strip(),
     )
@@ -264,6 +277,12 @@ def admin_login():
 def admin_logout():
     session.clear()
     return redirect(url_for("admin_login"))
+
+
+@app.route("/add", methods=["GET", "POST"])
+@admin_required
+def add():
+    return redirect(url_for("admin_dashboard"))
 
 
 @app.route("/admin", methods=["GET", "POST"])
