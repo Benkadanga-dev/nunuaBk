@@ -26,11 +26,23 @@ LOCAL_UPLOADS_DIR = BASE_DIR / "static" / "uploads"
 
 ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
+CATEGORY_ICONS = {
+    "robes": "👗",
+    "chaussures": "👟",
+    "sacs": "👜",
+    "accessoires": "⌚",
+    "hommes": "🧥",
+    "femmes": "✨",
+    "enfants": "🧸",
+    "général": "✦",
+}
+
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 BOUTIQUE_NOM = os.environ.get("BOUTIQUE_NOM", "SKY_FASHION")
+TAGLINE = os.environ.get("TAGLINE", "L'élégance du quotidien, livrée chez vous.")
 WHATSAPP_NUMBER = os.environ.get("WHATSAPP_NUMBER", "243982537479")
 CURRENCY = os.environ.get("CURRENCY", "$")
 CITY = os.environ.get("CITY", "BUKAVU")
@@ -63,6 +75,33 @@ if CLOUDINARY_ENABLED:
     )
 
 
+def _slug_cat(label: str) -> str:
+    cleaned = "".join(ch.lower() if ch.isalnum() else "-" for ch in (label or "general").strip())
+    return cleaned.strip("-") or "general"
+
+
+def normalize_product(raw: dict) -> dict:
+    item = dict(raw or {})
+    cat_label = (item.get("category") or item.get("cat_name") or "Général").strip() or "Général"
+    cat_id = (item.get("cat") or _slug_cat(cat_label)).strip()
+
+    images = item.get("images")
+    if not isinstance(images, list) or not images:
+        img = item.get("image_url") or ""
+        images = [img] if img else [url_for("static", filename="images/placeholder.jpg")]
+
+    item["id"] = str(item.get("id") or uuid.uuid4().hex[:8])
+    item["category"] = cat_label
+    item["cat"] = cat_id
+    item["cat_name"] = cat_label
+    item["image_url"] = images[0]
+    item["images"] = images
+    item["price"] = parse_price(str(item.get("price", 0)))
+    item["old"] = parse_price(str(item.get("old", 0))) if item.get("old") else 0.0
+    item["discount"] = int(item.get("discount") or 0)
+    return item
+
+
 def load_products() -> list[dict]:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not PRODUCTS_FILE.exists():
@@ -70,7 +109,9 @@ def load_products() -> list[dict]:
         return []
     try:
         data = json.loads(PRODUCTS_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
+        if not isinstance(data, list):
+            return []
+        return [normalize_product(p) for p in data]
     except (json.JSONDecodeError, OSError):
         return []
 
@@ -112,6 +153,8 @@ def build_whatsapp_url(message: str) -> str:
 @app.context_processor
 def inject_shop_config():
     return {
+        "site_name": BOUTIQUE_NOM,
+        "tagline": TAGLINE,
         "boutique_nom": BOUTIQUE_NOM,
         "whatsapp_number": WHATSAPP_NUMBER,
         "currency": CURRENCY,
@@ -127,8 +170,13 @@ def index():
     search = request.args.get("q", "").strip().lower()
 
     filtered = products
-    if category and category.lower() != "tous":
-        filtered = [p for p in filtered if p.get("category", "").lower() == category.lower()]
+    if category and category.lower() not in {"tous", "all"}:
+        cat_slug = _slug_cat(category)
+        filtered = [
+            p
+            for p in filtered
+            if p.get("cat") == cat_slug or p.get("category", "").lower() == category.lower()
+        ]
     if search:
         filtered = [
             p
@@ -138,7 +186,18 @@ def index():
             or search in p.get("category", "").lower()
         ]
 
-    categories = sorted({p.get("category", "Général") for p in products if p.get("category")})
+    seen = {}
+    for p in products:
+        cid = p["cat"]
+        if cid not in seen:
+            label = p["category"]
+            seen[cid] = {
+                "id": cid,
+                "name": label,
+                "icon": CATEGORY_ICONS.get(label.lower(), "✦"),
+            }
+    categories = sorted(seen.values(), key=lambda c: c["name"].lower())
+
     return render_template(
         "index.html",
         products=filtered,
@@ -148,28 +207,33 @@ def index():
     )
 
 
-@app.route("/product/<product_id>")
-def product_detail(product_id: str):
+@app.route("/product/<pid>")
+def product(pid: str):
     products = load_products()
-    product = next((p for p in products if p.get("id") == product_id), None)
-    if not product:
+    item = next((p for p in products if p.get("id") == pid), None)
+    if not item:
         return render_template("404.html"), 404
 
     qty = max(1, int(request.args.get("qty", 1) or 1))
-    total = round(parse_price(str(product.get("price", 0))) * qty, 2)
+    total = round(parse_price(str(item.get("price", 0))) * qty, 2)
     wa_text = (
         f"Bonjour {BOUTIQUE_NOM} ({CITY}), je souhaite commander :\n"
-        f"- Produit : {product.get('name')}\n"
+        f"- Produit : {item.get('name')}\n"
         f"- Quantité : {qty}\n"
         f"- Total : {CURRENCY}{total:.2f}"
     )
     return render_template(
         "product.html",
-        product=product,
+        product=item,
         qty=qty,
         total=total,
         whatsapp_url=build_whatsapp_url(wa_text),
     )
+
+
+@app.route("/product_detail/<product_id>")
+def product_detail(product_id: str):
+    return redirect(url_for("product", pid=product_id))
 
 
 @app.route("/api/products")
@@ -246,15 +310,22 @@ def admin_dashboard():
                 image_file.save(dest)
                 image_url = url_for("static", filename=f"uploads/{filename}")
 
+        cat_id = _slug_cat(category)
+        images = [image_url] if image_url else []
         products.insert(
             0,
             {
                 "id": uuid.uuid4().hex[:8],
                 "name": name,
                 "category": category,
+                "cat": cat_id,
+                "cat_name": category,
                 "price": price,
+                "old": 0.0,
+                "discount": 0,
                 "description": description,
                 "image_url": image_url,
+                "images": images,
                 "public_id": public_id,
             },
         )
